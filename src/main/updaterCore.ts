@@ -89,3 +89,79 @@ export function parseSha256Sums(content: string): Map<string, string> {
 export function buildWindowsNsisSilentArgs(): string[] {
   return ['--updated', '/S', '--force-run'];
 }
+
+const SECTION_LABEL_MAP: Record<string, string> = {
+  added: '新增',
+  improved: '优化',
+  changed: '调整',
+  fixed: '修复',
+  removed: '移除',
+  security: '安全',
+};
+
+function normalizeReleaseSummaryLines(lines: string[]): string | undefined {
+  const out: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      if (out.length > 0 && out[out.length - 1] !== '') out.push('');
+      continue;
+    }
+    const subMatch = /^###\s+(.+)$/.exec(trimmed);
+    if (subMatch) {
+      const key = subMatch[1].trim().toLowerCase();
+      out.push(`### ${SECTION_LABEL_MAP[key] ?? subMatch[1].trim()}`);
+      continue;
+    }
+    out.push(trimmed);
+  }
+  while (out.length > 0 && out[out.length - 1] === '') out.pop();
+  if (out.length === 0) return undefined;
+  return out.join('\n').slice(0, 2400).trim();
+}
+
+/**
+ * Extracts concise major-change notes from a GitHub Release body, omitting boilerplate
+ * download tables and OS gatekeeper instructions.
+ */
+export function extractReleaseSummary(rawBody: string | undefined): string | undefined {
+  if (!rawBody || !rawBody.trim()) return undefined;
+  const lines = rawBody.replace(/\r\n/g, '\n').split('\n');
+
+  const explicitIdx = lines.findIndex((line) =>
+    /^##\s+(?:本次更新内容|更新内容|更新说明|What's Changed|Changelog)/i.test(line.trim()),
+  );
+  if (explicitIdx >= 0) {
+    const collected: string[] = [];
+    for (let i = explicitIdx + 1; i < lines.length; i += 1) {
+      const trimmed = lines[i].trim();
+      if (/^##\s+/.test(trimmed) || /^\*\*Full Changelog\*\*:/i.test(trimmed)) {
+        break;
+      }
+      collected.push(lines[i]);
+    }
+    const normalized = normalizeReleaseSummaryLines(collected);
+    if (normalized) return normalized;
+  }
+
+  // Fallback for releases without an explicit summary section: strip boilerplate download/help blocks
+  const filtered: string[] = [];
+  let skippingBoilerplate = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^##\s+按系统选择下载/.test(trimmed) || /^###\s+首次打开提示说明/.test(trimmed)) {
+      skippingBoilerplate = true;
+      continue;
+    }
+    if (skippingBoilerplate && /^##\s+/.test(trimmed)) {
+      skippingBoilerplate = false;
+    }
+    if (skippingBoilerplate) continue;
+    if (/^请在下方\s+\*\*Assets\*\*/.test(trimmed)) continue;
+    if (/^\|.*\|$/.test(trimmed)) continue;
+    if (/^\*\*Full Changelog\*\*:/i.test(trimmed)) continue;
+    filtered.push(line);
+  }
+
+  return normalizeReleaseSummaryLines(filtered);
+}

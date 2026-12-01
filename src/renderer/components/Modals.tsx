@@ -576,6 +576,62 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function renderInlineFormattedText(text: string): React.ReactNode {
+  const cleaned = text.replace(/\*\*(.+?)\*\*/g, '$1');
+  const parts = cleaned.split(/(`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('`') && part.endsWith('`') && part.length >= 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-violet-50 px-1 py-0.5 font-mono text-[10px] text-violet-800"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function ReleaseNotesPreview({ notes }: { notes: string }) {
+  const lines = notes.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return null;
+
+  return (
+    <div className="rounded-md border border-violet-200/80 bg-white/85 px-3 py-2 space-y-1 max-h-36 overflow-y-auto">
+      <div className="text-[11px] font-semibold text-violet-900">本次更新内容</div>
+      <div className="space-y-1 text-[11px] leading-relaxed text-slate-700">
+        {lines.map((line, idx) => {
+          const trimmed = line.trim();
+          const hMatch = /^#{2,4}\s+(.+)$/.exec(trimmed);
+          if (hMatch) {
+            return (
+              <div key={idx} className="font-semibold text-slate-800 pt-1 first:pt-0">
+                {hMatch[1]}
+              </div>
+            );
+          }
+          const bMatch = /^[-*]\s+(.+)$/.exec(trimmed);
+          if (bMatch) {
+            return (
+              <div key={idx} className="flex items-start gap-1.5 pl-0.5">
+                <span className="mt-[6px] h-1 w-1 rounded-full bg-violet-500 shrink-0" />
+                <span className="flex-1 min-w-0">{renderInlineFormattedText(bMatch[1])}</span>
+              </div>
+            );
+          }
+          return (
+            <p key={idx} className="text-slate-600">
+              {renderInlineFormattedText(trimmed)}
+            </p>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function getUpdateModeCopy(mode: UpdateInstallMode | undefined): {
   hint: string;
   downloadLabel: string;
@@ -939,6 +995,10 @@ export function SettingsModal({
                     <div className="text-[11px] text-violet-800/85 leading-relaxed">
                       {modeCopy.hint}
                     </div>
+
+                    {updateResult.releaseNotes && (
+                      <ReleaseNotesPreview notes={updateResult.releaseNotes} />
+                    )}
 
                     {isBusyDownloading && downloadState ? (
                       <div className="space-y-1.5 rounded-md bg-white/80 border border-violet-200 p-2.5">

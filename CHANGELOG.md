@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Local Loopback HTTP connector (`127.0.0.1:24861` with pairing token, `Host`/`Origin` CSRF protection, and live library refresh) plus a Chrome MV3 extension (`chrome-extension/`) for 1-click PDF and academic metadata capture into FoxReader.
 
+### Improved
+
+- In-app update check in `SettingsModal` now displays major changelog highlights for the new version directly in the update card, and GitHub Releases automatically include the version's `CHANGELOG.md` notes at the top of release descriptions.
+
 ## [0.3.2] - 2026-11-27
 
 ### Fixed

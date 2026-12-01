@@ -23,6 +23,7 @@ async function main() {
       selectReleaseAsset,
       parseSha256Sums,
       buildWindowsNsisSilentArgs,
+      extractReleaseSummary,
       isAllowedReleaseAssetUrl,
     } = await import(pathToFileURL(bundlePath).toString());
 
@@ -71,6 +72,42 @@ async function main() {
     const nsisArgs = buildWindowsNsisSilentArgs();
     assert.deepEqual(nsisArgs, ['--updated', '/S', '--force-run']);
     assert.ok(nsisArgs.every((arg) => !/\s/.test(arg)));
+
+    // Extract concise release summary from GitHub Release body while ignoring download tables
+    const sampleReleaseBody = [
+      '## 本次更新内容（FoxReader v0.3.3）',
+      '',
+      '### Added',
+      '- Chrome MV3 PDF extension connector.',
+      '',
+      '### Fixed',
+      '- Show update notes inside Settings modal.',
+      '',
+      '## 按系统选择下载（FoxReader v0.3.3）',
+      '',
+      '| 平台 | 推荐文件 | 说明 |',
+      '| :--- | :--- | :--- |',
+      '| Windows | `FoxReader.Setup.0.3.3.exe` | 安装版 |',
+      '',
+      '**Full Changelog**: https://github.com/minorfox/FoxReader/compare/v0.3.2...v0.3.3',
+    ].join('\n');
+    const summary = extractReleaseSummary(sampleReleaseBody);
+    assert.ok(summary.includes('### 新增'));
+    assert.ok(summary.includes('Chrome MV3 PDF extension connector.'));
+    assert.ok(summary.includes('### 修复'));
+    assert.equal(summary.includes('按系统选择下载'), false);
+    assert.equal(summary.includes('Full Changelog'), false);
+
+    const tableOnlyBody = [
+      '## 按系统选择下载（FoxReader v0.3.1）',
+      '请在下方 **Assets** 中按你的操作系统下载对应文件：',
+      '| 平台 | 推荐文件 |',
+      '| Windows | `FoxReader.Setup.0.3.1.exe` |',
+      '### 首次打开提示说明',
+      '- **Windows**：SmartScreen 说明',
+      '**Full Changelog**: https://github.com/minorfox/FoxReader/compare/v0.3.0...v0.3.1',
+    ].join('\n');
+    assert.equal(extractReleaseSummary(tableOnlyBody), undefined);
 
     console.log('ALL_UPDATER_TESTS_PASSED');
   } finally {

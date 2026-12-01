@@ -84,6 +84,13 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
 
     steps:
+      - name: Checkout CHANGELOG
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v4
         with:
@@ -101,7 +108,33 @@ jobs:
             const fs = require("fs");
             const tag = process.env.GITHUB_REF_NAME;
             const ver = tag.replace(/^v/, "");
-            const md = [
+            let changelogNotes = "";
+            if (fs.existsSync("../CHANGELOG.md")) {
+              const changelog = fs.readFileSync("../CHANGELOG.md", "utf-8");
+              const headerPrefix = `## [${ver}]`;
+              const lines = changelog.replace(/\r\n/g, "\n").split("\n");
+              const start = lines.findIndex((l) => l.startsWith(headerPrefix));
+              if (start >= 0) {
+                let end = lines.length;
+                for (let i = start + 1; i < lines.length; i += 1) {
+                  if (lines[i].startsWith("## [")) {
+                    end = i;
+                    break;
+                  }
+                }
+                changelogNotes = lines.slice(start + 1, end).join("\n").trim();
+              }
+            }
+            const sections = [];
+            if (changelogNotes) {
+              sections.push(
+                `## 本次更新内容（FoxReader ${tag}）`,
+                "",
+                changelogNotes,
+                ""
+              );
+            }
+            sections.push(
               `## 按系统选择下载（FoxReader ${tag}）`,
               "",
               "请在下方 **Assets** 中按你的操作系统下载对应文件：",
@@ -120,8 +153,8 @@ jobs:
               "- **OneDrive 多机同步**：只需在软件设置中将数据目录指向网盘内的同一个 `FoxReaderData/` 文件夹，并遵循单台退出同步完再开另一台的接力原则。",
               "- **问题反馈与联系**：`lihuang@swufe.edu.cn`",
               ""
-            ].join("\n");
-            fs.writeFileSync("../release-body.md", md, "utf-8");
+            );
+            fs.writeFileSync("../release-body.md", sections.join("\n"), "utf-8");
           '
 
       - name: Create Release & upload all platform assets

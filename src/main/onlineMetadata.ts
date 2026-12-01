@@ -20,7 +20,7 @@ import {
   type ParsedAcademicWork,
 } from './metadataCore.js';
 import { detectInstallMode } from './updater.js';
-import { selectReleaseAsset, type ReleaseAsset } from './updaterCore.js';
+import { extractReleaseSummary, selectReleaseAsset, type ReleaseAsset } from './updaterCore.js';
 
 export { computeTitleSimilarity };
 
@@ -341,7 +341,7 @@ export async function checkLatestGithubRelease(currentVersion: string): Promise<
       latestVersion,
       hasUpdate: isNewerVersion(latestVersion, currentVersion),
       releaseUrl,
-      releaseNotes: data.body?.trim() || undefined,
+      releaseNotes: extractReleaseSummary(data.body),
       installMode,
       assetName: asset?.name,
       assetUrl: asset?.browser_download_url,
