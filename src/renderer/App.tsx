@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   Annotation,
   AnnotationColor,
+  ConnectorStatusInfo,
   DataDirLockInfo,
   Folder,
   ImportPdfItemResult,
@@ -44,6 +45,7 @@ export function App() {
   const [dataDir, setDataDir] = useState('');
   const [appVersion, setAppVersion] = useState('0.1.0');
   const [lockWarning, setLockWarning] = useState<DataDirLockInfo | null>(null);
+  const [connectorStatus, setConnectorStatus] = useState<ConnectorStatusInfo | null>(null);
   const [reextractingMeta, setReextractingMeta] = useState(false);
   const [enrichingOnline, setEnrichingOnline] = useState(false);
   const [overview, setOverview] = useState<LibraryOverview>({
@@ -139,6 +141,7 @@ export function App() {
       setDataDir(s.dataDir);
       setAppVersion(s.appVersion || '0.1.0');
       setLockWarning(s.lockWarning ?? null);
+      setConnectorStatus(s.connector ?? null);
     });
     void refreshOverview();
   }, [refreshOverview]);
@@ -205,7 +208,15 @@ export function App() {
     };
   }, [selectedPaperId]);
 
-  const metadataQueueRef = useRef<Array<{ id: string; sha256: string }>>([]);
+  const metadataQueueRef = useRef<
+    Array<{
+      id: string;
+      sha256: string;
+      preservePaper?: Pick<Paper, 'authors' | 'affiliations' | 'year' | 'doi' | 'arxivId'> & {
+        hasCustomTitle?: boolean;
+      };
+    }>
+  >([]);
   const metadataWorkerRunningRef = useRef(false);
 
   const drainMetadataQueue = useCallback(() => {
@@ -219,14 +230,15 @@ export function App() {
           if (!next) continue;
           const meta = await extractPdfMetadata(next.sha256);
           if (!meta) continue;
+          const keep = next.preservePaper;
           await window.foxreader.updatePaperMetadata(next.id, {
             pageCount: meta.pageCount,
-            ...(meta.title ? { title: meta.title } : {}),
-            ...(meta.authors ? { authors: meta.authors } : {}),
-            ...(meta.affiliations ? { affiliations: meta.affiliations } : {}),
-            ...(meta.year ? { year: meta.year } : {}),
-            ...(meta.doi ? { doi: meta.doi } : {}),
-            ...(meta.arxivId ? { arxivId: meta.arxivId } : {}),
+            ...(!keep?.hasCustomTitle && meta.title ? { title: meta.title } : {}),
+            ...(!keep?.authors && meta.authors ? { authors: meta.authors } : {}),
+            ...(!keep?.affiliations && meta.affiliations ? { affiliations: meta.affiliations } : {}),
+            ...(!keep?.year && meta.year ? { year: meta.year } : {}),
+            ...(!keep?.doi && meta.doi ? { doi: meta.doi } : {}),
+            ...(!keep?.arxivId && meta.arxivId ? { arxivId: meta.arxivId } : {}),
           });
           await refreshPapers();
         }
@@ -649,6 +661,52 @@ export function App() {
     });
   }, []);
 
+  const selectedPaperIdRef = useRef<string | null>(null);
+  selectedPaperIdRef.current = selectedPaperId;
+
+  useEffect(() => {
+    return window.foxreader.onExternalPaperImported((result) => {
+      if (result.status === 'imported' && result.paper) {
+        const importedPaper = result.paper;
+        if (importedPaper.fileType === 'pdf') {
+          const fallbackBase = importedPaper.fileName.replace(/\.pdf$/i, '');
+          metadataQueueRef.current.push({
+            id: importedPaper.id,
+            sha256: importedPaper.sha256,
+            preservePaper: {
+              hasCustomTitle: Boolean(importedPaper.title && importedPaper.title !== fallbackBase),
+              authors: importedPaper.authors,
+              affiliations: importedPaper.affiliations,
+              year: importedPaper.year,
+              doi: importedPaper.doi,
+              arxivId: importedPaper.arxivId,
+            },
+          });
+          drainMetadataQueue();
+        }
+        void refreshAll().then(() => {
+          if (!selectedPaperIdRef.current) {
+            setSelectedPaperId(importedPaper.id);
+          }
+        });
+        pushToast('success', `已从浏览器导入：${importedPaper.title}`);
+      } else if (result.status === 'duplicate' && result.paper) {
+        if (result.repaired) {
+          setReaderReloadNonce((n) => n + 1);
+          pushToast('success', `已补齐缺失文档副本：${result.paper.title}`);
+        } else {
+          pushToast('info', `浏览器导入去重（库中已存在）：${result.paper.title}`);
+        }
+      }
+    });
+  }, [drainMetadataQueue, pushToast, refreshAll]);
+
+  const handleResetConnectorToken = useCallback(async () => {
+    const next = await window.foxreader.resetConnectorToken();
+    setConnectorStatus(next);
+    pushToast('info', '已重置 Chrome 插件配对码，请在扩展中更新配对码');
+  }, [pushToast]);
+
   const handleAcknowledgeLockWarning = async () => {
     await window.foxreader.acknowledgeLockWarning();
     setLockWarning(null);
@@ -1012,10 +1070,12 @@ export function App() {
         open={settingsOpen}
         dataDir={dataDir}
         appVersion={appVersion}
+        connectorStatus={connectorStatus}
         autoCheckNonce={settingsAutoCheckNonce}
         onClose={() => setSettingsOpen(false)}
         onSelectDataDir={handleSelectDataDir}
         onOpenDataDir={(subDir) => window.foxreader.openDataDir(subDir)}
+        onResetConnectorToken={handleResetConnectorToken}
         onCheckForUpdates={() => window.foxreader.checkForUpdates()}
         onDownloadUpdate={(input) => window.foxreader.downloadUpdate(input)}
         onCancelUpdateDownload={() => window.foxreader.cancelUpdateDownload()}

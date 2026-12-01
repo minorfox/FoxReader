@@ -5,6 +5,7 @@ import type {
   DownloadUpdateInput,
   EnrichPaperOnlineInput,
   FoxReaderApi,
+  ImportPdfItemResult,
   PaperListQuery,
   UpdateAnnotationInput,
   UpdateDownloadState,
@@ -13,6 +14,16 @@ import type {
 
 const api: FoxReaderApi = {
   getSettings: () => ipcRenderer.invoke('app:getSettings'),
+  resetConnectorToken: () => ipcRenderer.invoke('app:resetConnectorToken'),
+  onExternalPaperImported: (listener: (result: ImportPdfItemResult) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, result: ImportPdfItemResult) => {
+      listener(result);
+    };
+    ipcRenderer.on('app:externalPaperImported', handler);
+    return () => {
+      ipcRenderer.removeListener('app:externalPaperImported', handler);
+    };
+  },
   selectDataDir: () => ipcRenderer.invoke('app:selectDataDir'),
   openDataDir: (subDir?: 'pdfs' | 'docs' | 'snapshots') =>
     ipcRenderer.invoke('app:openDataDir', subDir),

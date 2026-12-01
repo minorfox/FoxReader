@@ -149,10 +149,19 @@ export interface DataDirLockInfo {
   startedAt: number;
 }
 
+export interface ConnectorStatusInfo {
+  running: boolean;
+  host: string;
+  port: number;
+  token: string;
+  error?: string;
+}
+
 export interface AppSettings {
   dataDir: string;
   appVersion?: string;
   lockWarning?: DataDirLockInfo | null;
+  connector?: ConnectorStatusInfo;
 }
 
 export interface LibraryOverview {
@@ -302,6 +311,8 @@ export function normalizeTextForTranslation(raw: string): string {
 
 export interface FoxReaderApi {
   getSettings: () => Promise<AppSettings>;
+  resetConnectorToken: () => Promise<ConnectorStatusInfo>;
+  onExternalPaperImported: (listener: (result: ImportPdfItemResult) => void) => () => void;
   selectDataDir: () => Promise<AppSettings | null>;
   openDataDir: (subDir?: 'pdfs' | 'docs' | 'snapshots') => Promise<void>;
   checkForUpdates: () => Promise<UpdateCheckResult>;

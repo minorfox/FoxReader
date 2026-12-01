@@ -41,6 +41,14 @@
     > ```
     > 若 Apple Silicon 机型清除隔离标记后仍无法打开，补执行 `/usr/bin/codesign -f --deep -s - /Applications/FoxReader.app` 即可。
 
+### Chrome 浏览器一键导入插件（可选）
+
+仓库内 [`chrome-extension/`](./chrome-extension/README.md) 目录下提供了配套的 Manifest V3 浏览器扩展：
+
+1. 启动桌面端 FoxReader，进入「设置 → Chrome 浏览器插件连接」复制 32 位配对码。
+2. 在 Chrome 打开 `chrome://extensions/` → 开启右上角「开发者模式」→「加载已解压的扩展程序」，选择 `chrome-extension/` 目录。
+3. 在论文详情页或 PDF 页面点击插件图标即可带当前浏览器登录 Cookie 一键抓取 PDF 与元信息并导入指定文件夹。
+
 ## 数据目录结构
 
 ```text

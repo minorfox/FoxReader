@@ -14,6 +14,7 @@ import {
   shell,
 } from 'electron';
 import { exportBibtexCollection } from '../shared/bibtex.js';
+import { ConnectorHttpServer } from './connectorServer.js';
 import { DataDirLock } from './dataLock.js';
 import { FoxReaderDatabase } from './database.js';
 import { checkLatestGithubRelease, fetchOpenAlexMetadata, translateSelectionText } from './onlineMetadata.js';
@@ -48,6 +49,7 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 let settingsManager: SettingsManager;
 let database: FoxReaderDatabase;
+let connectorServer: ConnectorHttpServer | null = null;
 const dataDirLock = new DataDirLock();
 const appUpdater = new AppUpdaterManager();
 let currentLockWarning: DataDirLockInfo | null = null;
@@ -375,7 +377,20 @@ function registerIpcHandlers(): void {
     ...settingsManager.getSettings(),
     appVersion: app.getVersion(),
     lockWarning: currentLockWarning,
+    connector: connectorServer?.getStatus(),
   }));
+
+  ipcMain.handle('app:resetConnectorToken', () => {
+    settingsManager.resetConnectorToken();
+    return (
+      connectorServer?.getStatus() ?? {
+        running: false,
+        host: '127.0.0.1',
+        port: 24861,
+        token: settingsManager.getConnectorToken(),
+      }
+    );
+  });
 
   ipcMain.handle('app:acknowledgeLockWarning', () => {
     dataDirLock.forceAcquire(settingsManager.getDataDir());
@@ -406,6 +421,7 @@ function registerIpcHandlers(): void {
         ...settingsManager.getSettings(),
         appVersion: app.getVersion(),
         lockWarning: currentLockWarning,
+        connector: connectorServer?.getStatus(),
       };
     }
     dataDirLock.release();
@@ -417,6 +433,7 @@ function registerIpcHandlers(): void {
       ...updated,
       appVersion: app.getVersion(),
       lockWarning: currentLockWarning,
+      connector: connectorServer?.getStatus(),
     };
   });
 
@@ -827,6 +844,19 @@ if (!gotSingleInstanceLock) {
     setupApplicationMenu();
     mainWindow = createMainWindow();
 
+    connectorServer = new ConnectorHttpServer({
+      getAppVersion: () => app.getVersion(),
+      getDataDir: () => settingsManager.getDataDir(),
+      getToken: () => settingsManager.getConnectorToken(),
+      getDatabase: () => database,
+      onPaperImported: (result) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('app:externalPaperImported', result);
+        }
+      },
+    });
+    void connectorServer.start();
+
     const launchedAfterUpdate = process.argv.includes('--updated');
     setTimeout(() => {
       void appUpdater.cleanupStaleUpdateFiles(launchedAfterUpdate);
@@ -847,6 +877,7 @@ if (!gotSingleInstanceLock) {
 }
 
 app.on('will-quit', () => {
+  void connectorServer?.stop();
   dataDirLock.release();
   database?.close();
 });

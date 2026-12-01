@@ -48,6 +48,7 @@ jobs:
           npm run test:metadata
           npm run test:updater
           npm run test:db
+          npm run test:connector
 
       - name: Build & package application
         env:

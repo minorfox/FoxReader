@@ -16,8 +16,10 @@ import {
   Download,
   Sparkles,
   Quote,
+  Puzzle,
 } from 'lucide-react';
 import type {
+  ConnectorStatusInfo,
   DataDirLockInfo,
   DownloadUpdateInput,
   EnrichPaperOnlineInput,
@@ -611,10 +613,12 @@ export function SettingsModal({
   open,
   dataDir,
   appVersion,
+  connectorStatus = null,
   autoCheckNonce = 0,
   onClose,
   onSelectDataDir,
   onOpenDataDir,
+  onResetConnectorToken,
   onCheckForUpdates,
   onDownloadUpdate,
   onCancelUpdateDownload,
@@ -625,10 +629,12 @@ export function SettingsModal({
   open: boolean;
   dataDir: string;
   appVersion: string;
+  connectorStatus?: ConnectorStatusInfo | null;
   autoCheckNonce?: number;
   onClose: () => void;
   onSelectDataDir: () => Promise<void>;
   onOpenDataDir: (subDir?: 'pdfs' | 'docs' | 'snapshots') => Promise<void>;
+  onResetConnectorToken?: () => Promise<void>;
   onCheckForUpdates: () => Promise<UpdateCheckResult>;
   onDownloadUpdate: (input: DownloadUpdateInput) => Promise<UpdateDownloadState>;
   onCancelUpdateDownload: () => Promise<void>;
@@ -641,6 +647,8 @@ export function SettingsModal({
   const [downloadState, setDownloadState] = useState<UpdateDownloadState | null>(null);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
   const [copiedEmail, setCopiedEmail] = useState(false);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [resettingToken, setResettingToken] = useState(false);
   const lastAutoCheckNonceRef = useRef(0);
 
   useEffect(() => {
@@ -650,6 +658,8 @@ export function SettingsModal({
       setDownloadState(null);
       setApplyingUpdate(false);
       setCopiedEmail(false);
+      setCopiedToken(false);
+      setResettingToken(false);
       return;
     }
     const unsub = onSubscribeUpdateState((next) => {
@@ -718,10 +728,31 @@ export function SettingsModal({
   const isBusyDownloading =
     downloadState?.phase === 'downloading' || downloadState?.phase === 'verifying';
 
+  const handleCopyToken = async () => {
+    if (!connectorStatus?.token) return;
+    try {
+      await navigator.clipboard.writeText(connectorStatus.token);
+      setCopiedToken(true);
+      setTimeout(() => setCopiedToken(false), 2000);
+    } catch {
+      // Ignore clipboard permission errors
+    }
+  };
+
+  const handleResetToken = async () => {
+    if (!onResetConnectorToken || resettingToken) return;
+    setResettingToken(true);
+    try {
+      await onResetConnectorToken();
+    } finally {
+      setResettingToken(false);
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100">
+      <div className="w-full max-w-lg max-h-[88vh] flex flex-col rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0">
           <h3 className="font-semibold text-slate-900 text-sm">应用设置</h3>
           <button
             type="button"
@@ -731,7 +762,7 @@ export function SettingsModal({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-5 space-y-5 text-sm">
+        <div className="p-5 space-y-5 text-sm overflow-y-auto">
           <div className="space-y-3">
             <p className="text-xs text-slate-600 leading-relaxed">
               FoxReader 将数据库（<code className="text-violet-700">library.db</code>）、只读 PDF 副本（
@@ -770,6 +801,74 @@ export function SettingsModal({
               </button>
             </div>
           </div>
+
+          {connectorStatus && (
+            <div className="pt-4 border-t border-slate-100 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Puzzle className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+                  <span className="text-xs font-medium text-slate-700">Chrome 浏览器插件连接</span>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    connectorStatus.running
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200'
+                  }`}
+                >
+                  {connectorStatus.running
+                    ? `${connectorStatus.host}:${connectorStatus.port} 运行中`
+                    : '未启动'}
+                </span>
+              </div>
+
+              {connectorStatus.error && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+                  {connectorStatus.error}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <div className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-[11px] text-slate-700 truncate select-all">
+                  {connectorStatus.token}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyToken()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:border-violet-300 hover:text-violet-700 shrink-0 transition"
+                >
+                  {copiedToken ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>复制配对码</span>
+                    </>
+                  )}
+                </button>
+                {onResetConnectorToken && (
+                  <button
+                    type="button"
+                    disabled={resettingToken}
+                    onClick={() => void handleResetToken()}
+                    title="重置配对码（旧配对码将立即失效）"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 shrink-0 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${resettingToken ? 'animate-spin' : ''}`} />
+                    <span>重置</span>
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                在 Chrome 打开 <code className="text-violet-700">chrome://extensions</code> 加载仓库中的{' '}
+                <code className="text-violet-700">chrome-extension/</code> 目录，首次填入上方配对码即可一键抓取网页 PDF 与论文元数据导入 FoxReader。
+              </p>
+            </div>
+          )}
 
           <div className="pt-4 border-t border-slate-100 space-y-2.5">
             <div className="flex items-center justify-between gap-2">

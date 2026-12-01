@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FoxReader Connector</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header class="header">
+        <div class="brand">
+          <img src="icons/icon128.png" alt="FoxReader" class="logo" />
+          <span class="title">FoxReader</span>
+        </div>
+        <span id="statusBadge" class="badge badge-muted">检查连接中...</span>
+      </header>
+
+      <section id="pairSection" class="card hidden">
+        <div class="card-title">首次配对</div>
+        <p class="hint">
+          打开 FoxReader 桌面端「设置 → Chrome 浏览器插件连接」，复制配对码粘贴到下方：
+        </p>
+        <div class="row">
+          <input id="tokenInput" type="text" placeholder="粘贴 32 位配对码..." autocomplete="off" />
+          <button id="saveTokenBtn" type="button" class="btn btn-primary">连接</button>
+        </div>
+      </section>
+
+      <section id="mainSection" class="card hidden">
+        <div class="field">
+          <label for="paperTitle">论文标题</label>
+          <input id="paperTitle" type="text" placeholder="自动识别或手动输入..." />
+        </div>
+
+        <div class="field">
+          <label for="pdfUrlInput">PDF 下载地址</label>
+          <input id="pdfUrlInput" type="url" placeholder="https://..." />
+        </div>
+
+        <div id="metaChips" class="chips hidden"></div>
+
+        <div class="field">
+          <label for="folderSelect">导入目标文件夹</label>
+          <select id="folderSelect">
+            <option value="">未分类</option>
+          </select>
+        </div>
+
+        <button id="importBtn" type="button" class="btn btn-primary btn-full">
+          一键导入到 FoxReader
+        </button>
+      </section>
+
+      <div id="feedbackBox" class="feedback hidden"></div>
+
+      <footer class="footer">
+        <button id="toggleConfigBtn" type="button" class="link-btn">配对码与端口设置</button>
+        <button id="refreshBtn" type="button" class="link-btn">刷新</button>
+      </footer>
+
+      <section id="configPanel" class="card hidden">
+        <div class="field">
+          <label for="configPortInput">本地服务端口（默认 24861）</label>
+          <input id="configPortInput" type="number" min="1024" max="65535" value="24861" />
+        </div>
+        <div class="field">
+          <label for="configTokenInput">配对码</label>
+          <input id="configTokenInput" type="text" placeholder="从 FoxReader 设置中复制" autocomplete="off" />
+        </div>
+        <button id="saveConfigBtn" type="button" class="btn btn-secondary btn-full">保存设置</button>
+      </section>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>
