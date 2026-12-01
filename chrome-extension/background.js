@@ -50,7 +50,7 @@ function detectFromUrl(rawUrl, tabTitle = '') {
   try {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase();
-    if (/\.pdf(?:[?#].*)?$/i.test(rawUrl) || /\/pdf\//i.test(parsed.pathname)) {
+    if (/\.pdf(?:[?#].*)?$/i.test(rawUrl) || /\/pdf(?:\/|$)/i.test(parsed.pathname)) {
       pdfUrl = rawUrl;
     }
     if (host === 'arxiv.org' || host.endsWith('.arxiv.org')) {

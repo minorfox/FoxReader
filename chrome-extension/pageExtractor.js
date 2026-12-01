@@ -76,7 +76,13 @@ function foxReaderExtractPageInfo() {
       const href = link.getAttribute('href') || '';
       const abs = toAbsoluteUrl(href);
       if (!abs) continue;
-      if (/\.pdf(?:[?#].*)?$/i.test(abs) || /\/pdf\//i.test(abs)) {
+      let pathname = '';
+      try {
+        pathname = new URL(abs).pathname;
+      } catch {
+        // Ignore malformed URL
+      }
+      if (/\.pdf(?:[?#].*)?$/i.test(abs) || /\/pdf(?:\/|$)/i.test(pathname)) {
         pdfUrl = abs;
         break;
       }
