@@ -1,15 +1,21 @@
 {
   "manifest_version": 3,
   "name": "FoxReader Connector",
-  "version": "0.1.0",
+  "version": "0.4.0",
   "description": "一键抓取浏览器中的论文 PDF 与学术元数据，直接导入本地 FoxReader 论文库。",
   "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
   "action": {
     "default_title": "导入到 FoxReader",
     "default_popup": "popup.html",
     "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
       "128": "icons/icon128.png"
     }
   },

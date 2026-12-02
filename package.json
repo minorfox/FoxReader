@@ -16,6 +16,7 @@
     "test:metadata": "node scripts/test-metadata.mjs",
     "test:updater": "node scripts/test-updater.mjs",
     "test:connector": "node scripts/run-connector-test.mjs",
+    "package:chrome-store": "node scripts/package-chrome-store.mjs",
     "dist:dir": "node scripts/build-electron.mjs && vite build && electron-builder --win --dir --publish never",
     "dist:win": "node scripts/build-electron.mjs && vite build && electron-builder --win --publish never",
     "dist:mac": "node scripts/build-electron.mjs && vite build && electron-builder --mac --publish never"
