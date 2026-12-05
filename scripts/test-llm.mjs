@@ -49,11 +49,27 @@ async function main() {
       buildModelsUrl,
       extractThinkBlocks,
       listOpenAiModels,
+      normalizeAllowedExternalUrl,
       streamOpenAiChatCompletion,
       testOpenAiConnection,
     } = await import(pathToFileURL(llmBundlePath).toString());
 
-    // 1. URL endpoint normalization
+    // 1. URL endpoint normalization & external URL validation
+    for (const presetUrl of [
+      'https://open.bigmodel.cn/usercenter/apikeys',
+      'https://cloud.siliconflow.cn/account/ak',
+      'https://platform.deepseek.com/api_keys',
+      'https://bailian.console.aliyun.com/',
+      'https://platform.moonshot.cn/console/api-keys',
+      'https://platform.openai.com/api-keys',
+      'https://ollama.com/download',
+    ]) {
+      assert.equal(normalizeAllowedExternalUrl(`  ${presetUrl}  `), presetUrl);
+    }
+    assert.throws(() => normalizeAllowedExternalUrl('file:///C:/Windows/System32/calc.exe'));
+    assert.throws(() => normalizeAllowedExternalUrl('javascript:alert(1)'));
+    assert.throws(() => normalizeAllowedExternalUrl('ms-msdt:id'));
+    assert.throws(() => normalizeAllowedExternalUrl('   '));
     assert.equal(
       buildChatCompletionsUrl('https://api.deepseek.com'),
       'https://api.deepseek.com/v1/chat/completions',

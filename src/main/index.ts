@@ -1,3 +1,4 @@
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { dirname } from 'node:path';
@@ -24,6 +25,7 @@ import { checkLatestGithubRelease, fetchOpenAlexMetadata, translateSelectionText
 import { extractOpenFilePaths } from './openFileArgs.js';
 import { SettingsManager, type SecretCodec } from './settings.js';
 import { AppUpdaterManager } from './updater.js';
+import { normalizeAllowedExternalUrl } from '../shared/llmUrl.js';
 import type {
   AppMenuAction,
   CreateAnnotationInput,
@@ -62,6 +64,111 @@ const dataDirLock = new DataDirLock();
 const appUpdater = new AppUpdaterManager();
 const llmClient = new LlmClientManager();
 let currentLockWarning: DataDirLockInfo | null = null;
+
+let winElevatedPromise: Promise<boolean> | null = null;
+function isWindowsProcessElevated(): Promise<boolean> {
+  if (process.platform !== 'win32') return Promise.resolve(false);
+  if (!winElevatedPromise) {
+    winElevatedPromise = new Promise((resolve) => {
+      execFile('fltmc.exe', [], { windowsHide: true }, (err) => {
+        resolve(!err);
+      });
+    });
+  }
+  return winElevatedPromise;
+}
+
+function runExecFile(command: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, { windowsHide: true }, (err) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+async function openUrlViaWindowsFallback(safeUrl: string): Promise<void> {
+  // Explorer treats unescaped commas as CLI switch delimiters
+  const explorerUrl = safeUrl.replace(/,/g, '%2C');
+  const explorerStarted = await new Promise<boolean>((resolve) => {
+    execFile('explorer.exe', [explorerUrl], { windowsHide: true }, (err) => {
+      // explorer.exe routinely exits with status 1 after delegating to the running desktop shell
+      const spawnCode = (err as NodeJS.ErrnoException | null)?.code;
+      resolve(typeof spawnCode !== 'string');
+    });
+  });
+  if (explorerStarted) return;
+
+  try {
+    await runExecFile('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl]);
+    return;
+  } catch {
+    // Fall back to direct browser executable launch below
+  }
+
+  const browserCandidates = [
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Google\\Chrome\\Application\\chrome.exe'),
+    path.join(
+      process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+      'Microsoft\\Edge\\Application\\msedge.exe',
+    ),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft\\Edge\\Application\\msedge.exe'),
+  ].filter((p) => Boolean(p) && fs.existsSync(p));
+
+  for (const bin of browserCandidates) {
+    try {
+      const child = spawn(bin, [safeUrl], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      return;
+    } catch {
+      // Try next browser binary
+    }
+  }
+
+  throw new Error('未能唤起系统默认浏览器，请复制链接后在浏览器中打开。');
+}
+
+async function openExternalUrlSafely(rawUrl: string): Promise<void> {
+  const safeUrl = normalizeAllowedExternalUrl(rawUrl);
+
+  if (process.platform === 'win32') {
+    if (await isWindowsProcessElevated()) {
+      await openUrlViaWindowsFallback(safeUrl);
+      return;
+    }
+    try {
+      await shell.openExternal(safeUrl);
+      return;
+    } catch {
+      await openUrlViaWindowsFallback(safeUrl);
+      return;
+    }
+  }
+
+  if (process.platform === 'darwin') {
+    try {
+      await shell.openExternal(safeUrl, { activate: true });
+      return;
+    } catch {
+      await runExecFile('/usr/bin/open', [safeUrl]);
+      return;
+    }
+  }
+
+  try {
+    await shell.openExternal(safeUrl);
+  } catch {
+    await runExecFile('xdg-open', [safeUrl]);
+  }
+}
 
 function createElectronSecretCodec(): SecretCodec {
   return {
@@ -208,6 +315,25 @@ function createMainWindow(): BrowserWindow {
   win.on('leave-full-screen', () => {
     if (!win.isDestroyed()) {
       win.webContents.send('app:fullscreenChanged', false);
+    }
+  });
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) {
+      void openExternalUrlSafely(url).catch(() => undefined);
+    }
+    return { action: 'deny' };
+  });
+
+  win.webContents.on('will-navigate', (event, url) => {
+    const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+    const isAppUrl =
+      (Boolean(devServerUrl) && url.startsWith(devServerUrl!)) || url.startsWith('file://');
+    if (!isAppUrl) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(url)) {
+        void openExternalUrlSafely(url).catch(() => undefined);
+      }
     }
   });
 
@@ -562,37 +688,8 @@ function registerIpcHandlers(): void {
     }),
   );
 
-  const ALLOWED_EXTERNAL_HOSTS = new Set([
-    'open.bigmodel.cn',
-    'cloud.siliconflow.cn',
-    'platform.deepseek.com',
-    'bailian.console.aliyun.com',
-    'platform.moonshot.cn',
-    'platform.openai.com',
-    'ollama.com',
-    'chat.deepseek.com',
-    'kimi.moonshot.cn',
-    'www.doubao.com',
-    'chatgpt.com',
-  ]);
-
   ipcMain.handle('app:openExternal', async (_event, url: string) => {
-    if (typeof url !== 'string') {
-      throw new Error('Blocked external URL outside allowed origins.');
-    }
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new Error('Blocked external URL outside allowed origins.');
-    }
-    const isRepoUrl = url.startsWith('https://github.com/minorfox/FoxReader');
-    const isAllowedHost =
-      parsed.protocol === 'https:' && ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase());
-    if (!isRepoUrl && !isAllowedHost) {
-      throw new Error('Blocked external URL outside allowed origins.');
-    }
-    await shell.openExternal(url);
+    await openExternalUrlSafely(url);
   });
 
   ipcMain.handle('library:getOverview', () => database.getLibraryOverview());
@@ -1094,7 +1191,7 @@ function setupApplicationMenu(): void {
         {
           label: 'GitHub 仓库',
           click: () => {
-            void shell.openExternal('https://github.com/minorfox/FoxReader');
+            void openExternalUrlSafely('https://github.com/minorfox/FoxReader').catch(() => undefined);
           },
         },
         {

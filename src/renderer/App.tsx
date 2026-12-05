@@ -921,8 +921,25 @@ export function App() {
   const handleResetConnectorToken = useCallback(async () => {
     const next = await window.foxreader.resetConnectorToken();
     setConnectorStatus(next);
-    pushToast('info', '已重置 Chrome 插件配对码，请在扩展中更新配对码');
+    pushToast('info', '已重置浏览器插件配对码，请在扩展中更新配对码');
   }, [pushToast]);
+
+  const handleOpenExternalUrl = useCallback(
+    async (url: string) => {
+      try {
+        await window.foxreader.openExternalUrl(url);
+      } catch (err) {
+        try {
+          await navigator.clipboard.writeText(url);
+          pushToast('warning', `未能自动唤起系统浏览器，已复制链接：${url}`);
+        } catch {
+          pushToast('error', err instanceof Error ? err.message : '打开外部链接失败');
+        }
+        throw err;
+      }
+    },
+    [pushToast],
+  );
 
   const handleAcknowledgeLockWarning = async () => {
     await window.foxreader.acknowledgeLockWarning();
@@ -1447,7 +1464,7 @@ export function App() {
         onCancelUpdateDownload={() => window.foxreader.cancelUpdateDownload()}
         onApplyDownloadedUpdate={(filePath) => window.foxreader.applyDownloadedUpdate(filePath)}
         onSubscribeUpdateState={(listener) => window.foxreader.onUpdateDownloadState(listener)}
-        onOpenExternalUrl={(url) => window.foxreader.openExternalUrl(url)}
+        onOpenExternalUrl={handleOpenExternalUrl}
       />
 
       <LockWarningModal

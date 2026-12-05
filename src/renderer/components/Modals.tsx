@@ -61,7 +61,7 @@ export function ToastContainer({
 }) {
   if (toasts.length === 0) return null;
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none">
+    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-w-sm pointer-events-none">
       {toasts.map((toast) => {
         const tone =
           toast.kind === 'error'
@@ -803,6 +803,7 @@ function LlmSettingsSection({
   const [fetchingModels, setFetchingModels] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [copiedKeyUrl, setCopiedKeyUrl] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const editingProfile: LlmProfile | null = editingId
@@ -825,6 +826,7 @@ function LlmSettingsSection({
     setShowKey(false);
     setModel('');
     setFetchedModels([]);
+    setCopiedKeyUrl(false);
     setFeedback(null);
     setEditorOpen(true);
   };
@@ -842,6 +844,7 @@ function LlmSettingsSection({
     setShowKey(false);
     setModel(profile.model);
     setFetchedModels([]);
+    setCopiedKeyUrl(false);
     setFeedback(null);
     setEditorOpen(true);
   };
@@ -858,7 +861,37 @@ function LlmSettingsSection({
       if (!model.trim()) setModel(preset.model);
     }
     setFetchedModels([]);
+    setCopiedKeyUrl(false);
     setFeedback(null);
+  };
+
+  const handleCopyPresetKeyUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedKeyUrl(true);
+      setTimeout(() => setCopiedKeyUrl(false), 1800);
+    } catch {
+      setFeedback({ ok: false, text: `复制网址失败，请手动访问：${url}` });
+    }
+  };
+
+  const handleOpenPresetKeyUrl = async (url: string) => {
+    try {
+      await onOpenExternalUrl(url);
+    } catch (err) {
+      try {
+        await navigator.clipboard.writeText(url);
+        setFeedback({
+          ok: false,
+          text: `未能自动唤起默认浏览器，已将网址复制到剪贴板：${url}`,
+        });
+      } catch {
+        setFeedback({
+          ok: false,
+          text: `打开链接失败（请手动访问 ${url}）：${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
   };
 
   const activePreset = LLM_PROVIDER_PRESETS.find((p) => p.id === selectedPresetId) ?? null;
@@ -1093,15 +1126,36 @@ function LlmSettingsSection({
 
           {activePreset && (
             <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-600">
-              <span className="leading-relaxed">{activePreset.guide}</span>
-              <button
-                type="button"
-                onClick={() => void onOpenExternalUrl(activePreset.keyUrl)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-violet-200 bg-violet-50 text-[10.5px] font-medium text-violet-700 hover:bg-violet-100 shrink-0 transition"
-              >
-                <span>{activePreset.keyLinkLabel}</span>
-                <ExternalLink className="w-3 h-3" />
-              </button>
+              <span className="leading-relaxed min-w-0">{activePreset.guide}</span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  title={activePreset.keyUrl}
+                  onClick={() => void handleOpenPresetKeyUrl(activePreset.keyUrl)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-violet-200 bg-violet-50 text-[10.5px] font-medium text-violet-700 hover:bg-violet-100 transition"
+                >
+                  <span>{activePreset.keyLinkLabel}</span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  title={`复制链接地址：${activePreset.keyUrl}`}
+                  onClick={() => void handleCopyPresetKeyUrl(activePreset.keyUrl)}
+                  className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md border border-slate-200 bg-white text-[10.5px] text-slate-600 hover:border-violet-300 hover:text-violet-700 transition"
+                >
+                  {copiedKeyUrl ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      <span className="text-emerald-700">已复制</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>复制网址</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1479,7 +1533,7 @@ export function SettingsModal({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <Puzzle className="w-3.5 h-3.5 text-violet-600 shrink-0" />
-                  <span className="text-xs font-medium text-slate-700">Chrome 浏览器插件连接</span>
+                  <span className="text-xs font-medium text-slate-700">Edge / Chrome 浏览器插件连接</span>
                 </div>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -1536,8 +1590,7 @@ export function SettingsModal({
               </div>
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                在 Chrome 打开 <code className="text-violet-700">chrome://extensions</code> 加载仓库中的{' '}
-                <code className="text-violet-700">chrome-extension/</code> 目录，首次填入上方配对码即可一键抓取网页 PDF 与论文元数据导入 FoxReader。
+                Edge 用户可直接在官方扩展商店搜索 <code className="text-violet-700">FoxReader Connector</code> 一键安装；Chrome 商店版本正在审核中，可先在 <code className="text-violet-700">chrome://extensions</code> 开启开发者模式加载扩展目录。安装后填入上方配对码即可一键抓取论文。
               </p>
             </div>
           )}

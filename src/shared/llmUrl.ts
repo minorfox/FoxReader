@@ -82,3 +82,23 @@ export function extractThinkBlocks(
     reasoningMd: thinkParts.join('\n\n').trim(),
   };
 }
+
+/**
+ * Validates and normalizes an external web URL so only safe `http:` / `https:` URLs
+ * with a non-empty hostname can be opened in the OS browser.
+ */
+export function normalizeAllowedExternalUrl(rawUrl: string): string {
+  if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+    throw new Error('外部链接无效：仅支持 http:// 或 https:// 网页地址。');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    throw new Error('外部链接格式无效，无法在浏览器中打开。');
+  }
+  if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || !parsed.hostname) {
+    throw new Error('已拦截不安全的外部链接协议（仅允许 http / https）。');
+  }
+  return parsed.toString();
+}

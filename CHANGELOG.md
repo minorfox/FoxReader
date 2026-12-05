@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-05
+
+### Fixed
+
+- Fixed external URL opening failure (e.g., API provider key console links in `SettingsModal`) on Windows 11 / elevated installs via protocol-validated `openExternalUrlSafely` with multi-stage OS fallbacks (`explorer.exe` / `rundll32.exe` / Chrome/Edge binary fallback on Windows, `/usr/bin/open` on macOS, `xdg-open` on Linux) and `BrowserWindow` `setWindowOpenHandler` / `will-navigate` interception.
+
+### Improved
+
+- Added 1-click「复制网址」button next to each API preset link, clipboard auto-copy + inline/toast fallback on external open failures (`ToastContainer` `z-[60]`), updated Edge Add-ons (`FoxReader Connector`) live / Chrome Web Store pending review instructions across Release template, `README.md`, and Settings modal, and added `AGENTS.md` pre-release QA gate.
+
 ## [0.5.0] - 2026-12-05
 
 ### Added

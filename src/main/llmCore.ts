@@ -1,7 +1,12 @@
-import { buildChatCompletionsUrl, buildModelsUrl, extractThinkBlocks } from '../shared/llmUrl.js';
+import {
+  buildChatCompletionsUrl,
+  buildModelsUrl,
+  extractThinkBlocks,
+  normalizeAllowedExternalUrl,
+} from '../shared/llmUrl.js';
 import type { LlmChatTurn, LlmListModelsResult, LlmTestResult } from '../shared/types.js';
 
-export { buildChatCompletionsUrl, buildModelsUrl, extractThinkBlocks };
+export { buildChatCompletionsUrl, buildModelsUrl, extractThinkBlocks, normalizeAllowedExternalUrl };
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
 export function buildPaperSystemPrompt(isPdf: boolean): string {
