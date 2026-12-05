@@ -1,6 +1,6 @@
 {
   "name": "foxreader",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Pure-local offline desktop PDF paper manager and reader with out-of-band annotations.",
   "author": "minorfox <lihuang@swufe.edu.cn>",
@@ -16,6 +16,8 @@
     "test:metadata": "node scripts/test-metadata.mjs",
     "test:updater": "node scripts/test-updater.mjs",
     "test:connector": "node scripts/run-connector-test.mjs",
+    "test:open-file": "node scripts/test-open-file.mjs",
+    "test:llm": "node scripts/run-llm-test.mjs",
     "package:chrome-store": "node scripts/package-chrome-store.mjs",
     "dist:dir": "node scripts/build-electron.mjs && vite build && electron-builder --win --dir --publish never",
     "dist:win": "node scripts/build-electron.mjs && vite build && electron-builder --win --publish never",
@@ -55,6 +57,26 @@
       {
         "from": "node_modules/pdfjs-dist/iccs",
         "to": "pdfjs-dist/iccs"
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": "md",
+        "name": "Markdown Document",
+        "description": "Markdown Document",
+        "role": "Viewer"
+      },
+      {
+        "ext": "markdown",
+        "name": "Markdown Document",
+        "description": "Markdown Document",
+        "role": "Viewer"
+      },
+      {
+        "ext": "pdf",
+        "name": "PDF Document",
+        "description": "Portable Document Format",
+        "role": "Viewer"
       }
     ],
     "win": {

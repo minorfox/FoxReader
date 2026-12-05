@@ -175,6 +175,26 @@ export function LeftSidebar({
     }
   }, [papers, batchMode]);
 
+  useEffect(() => {
+    const clearDragHighlights = () => {
+      setDragOverTarget(null);
+      setDraggingFolderId(null);
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (e.relatedTarget === null) {
+        setDragOverTarget(null);
+      }
+    };
+    window.addEventListener('dragend', clearDragHighlights, true);
+    window.addEventListener('blur', clearDragHighlights);
+    window.addEventListener('dragleave', onDragLeave, true);
+    return () => {
+      window.removeEventListener('dragend', clearDragHighlights, true);
+      window.removeEventListener('blur', clearDragHighlights);
+      window.removeEventListener('dragleave', onDragLeave, true);
+    };
+  }, []);
+
   const exitBatchMode = () => {
     setBatchMode(false);
     setBatchSelectedIds(new Set());

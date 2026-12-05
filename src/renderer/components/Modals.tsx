@@ -17,6 +17,11 @@ import {
   Sparkles,
   Quote,
   Puzzle,
+  Bot,
+  Eye,
+  EyeOff,
+  Trash2,
+  Pencil,
 } from 'lucide-react';
 import type {
   ConnectorStatusInfo,
@@ -25,8 +30,13 @@ import type {
   EnrichPaperOnlineInput,
   EnrichPaperOnlineResult,
   Folder,
+  LlmListModelsResult,
+  LlmProfile,
+  LlmSettingsState,
+  LlmTestResult,
   Paper,
   PaperStatus,
+  SaveLlmProfileInput,
   Tag,
   UpdateCheckResult,
   UpdateDownloadState,
@@ -34,6 +44,7 @@ import type {
   UpdatePaperMetadataInput,
 } from '../../shared/types';
 import { buildBibtexFromPaper } from '../../shared/bibtex';
+import { buildChatCompletionsUrl } from '../../shared/llmUrl';
 
 export interface ToastMessage {
   id: string;
@@ -665,16 +676,596 @@ function getUpdateModeCopy(mode: UpdateInstallMode | undefined): {
   };
 }
 
+const LLM_PROVIDER_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  badge?: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  keyUrl: string;
+  keyLinkLabel: string;
+  guide: string;
+}> = [
+  {
+    id: 'zhipu',
+    label: '智谱 GLM-4-Flash',
+    badge: '免费',
+    name: '智谱 (免费)',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4-flash',
+    keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
+    keyLinkLabel: '去智谱免费领 Key',
+    guide: '官方长期提供免费 glm-4-flash 模型，登录后新建 API Key 复制粘贴即可。',
+  },
+  {
+    id: 'siliconflow',
+    label: '硅基流动',
+    badge: '免费模型',
+    name: '硅基流动',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'Qwen/Qwen2.5-7B-Instruct',
+    keyUrl: 'https://cloud.siliconflow.cn/account/ak',
+    keyLinkLabel: '去硅基流动领 Key',
+    guide: '提供免费开源模型（如 Qwen2.5-7B）与新用户赠额，创建密钥粘贴即可。',
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    name: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
+    keyLinkLabel: '去 DeepSeek 创建 Key',
+    guide: '科研阅读与推导性价比极高，支持 deepseek-chat 与 deepseek-reasoner。',
+  },
+  {
+    id: 'qwen',
+    label: '通义千问',
+    name: '通义千问',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
+    keyUrl: 'https://bailian.console.aliyun.com/',
+    keyLinkLabel: '去阿里云百炼获取 Key',
+    guide: '在百炼控制台获取 API-KEY，支持 qwen-plus / qwen-max 等模型。',
+  },
+  {
+    id: 'kimi',
+    label: 'Kimi',
+    name: 'Kimi (Moonshot)',
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-128k',
+    keyUrl: 'https://platform.moonshot.cn/console/api-keys',
+    keyLinkLabel: '去 Moonshot 获取 Key',
+    guide: '长上下文论文阅读稳定，在控制台创建 API Key 粘贴即可。',
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI / 中转',
+    name: 'OpenAI 兼容源',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    keyLinkLabel: 'OpenAI 密钥页',
+    guide: '如使用 OneAPI / NewAPI 等中转站，只需把 Base URL 改为中转站地址即可。',
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama 本地',
+    badge: '免费离线',
+    name: 'Ollama 本地',
+    baseUrl: 'http://127.0.0.1:11434/v1',
+    model: 'qwen2.5:14b',
+    keyUrl: 'https://ollama.com/download',
+    keyLinkLabel: '下载 Ollama',
+    guide: '纯本地运行无需 API Key；本机启动 Ollama 并拉取模型后直接保存即可。',
+  },
+];
+
+function LlmSettingsSection({
+  llmSettings,
+  sectionRef,
+  onSaveLlmProfile,
+  onDeleteLlmProfile,
+  onSetActiveLlmProfile,
+  onTestLlmProfile,
+  onFetchLlmModels,
+  onOpenExternalUrl,
+}: {
+  llmSettings: LlmSettingsState;
+  sectionRef: React.RefObject<HTMLDivElement | null>;
+  onSaveLlmProfile: (input: SaveLlmProfileInput) => Promise<void>;
+  onDeleteLlmProfile: (profileId: string) => Promise<void>;
+  onSetActiveLlmProfile: (profileId: string) => Promise<void>;
+  onTestLlmProfile: (input: {
+    profileId?: string;
+    baseUrl: string;
+    model: string;
+    apiKey?: string;
+  }) => Promise<LlmTestResult>;
+  onFetchLlmModels: (input: {
+    profileId?: string;
+    baseUrl: string;
+    apiKey?: string;
+  }) => Promise<LlmListModelsResult>;
+  onOpenExternalUrl: (url: string) => Promise<void>;
+}) {
+  const [editorOpen, setEditorOpen] = useState(llmSettings.profiles.length === 0);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('zhipu');
+  const [name, setName] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [clearApiKey, setClearApiKey] = useState(false);
+  const [showKey, setShowKey] = useState(false);
+  const [model, setModel] = useState('');
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const editingProfile: LlmProfile | null = editingId
+    ? llmSettings.profiles.find((p) => p.id === editingId) ?? null
+    : null;
+
+  useEffect(() => {
+    if (llmSettings.profiles.length === 0 && !editorOpen) {
+      setEditorOpen(true);
+    }
+  }, [llmSettings.profiles.length, editorOpen]);
+
+  const openNewEditor = () => {
+    setEditingId(null);
+    setSelectedPresetId('zhipu');
+    setName('');
+    setBaseUrl('');
+    setApiKey('');
+    setClearApiKey(false);
+    setShowKey(false);
+    setModel('');
+    setFetchedModels([]);
+    setFeedback(null);
+    setEditorOpen(true);
+  };
+
+  const openEditEditor = (profile: LlmProfile) => {
+    setEditingId(profile.id);
+    const matchedPreset = LLM_PROVIDER_PRESETS.find((pr) =>
+      profile.baseUrl.toLowerCase().includes(new URL(pr.baseUrl).hostname.toLowerCase()),
+    );
+    setSelectedPresetId(matchedPreset?.id ?? '');
+    setName(profile.name);
+    setBaseUrl(profile.baseUrl);
+    setApiKey('');
+    setClearApiKey(false);
+    setShowKey(false);
+    setModel(profile.model);
+    setFetchedModels([]);
+    setFeedback(null);
+    setEditorOpen(true);
+  };
+
+  const applyPreset = (preset: (typeof LLM_PROVIDER_PRESETS)[number]) => {
+    setSelectedPresetId(preset.id);
+    if (!editingId) {
+      setName(preset.name);
+      setBaseUrl(preset.baseUrl);
+      setModel(preset.model);
+    } else {
+      if (!name.trim()) setName(preset.name);
+      setBaseUrl(preset.baseUrl);
+      if (!model.trim()) setModel(preset.model);
+    }
+    setFetchedModels([]);
+    setFeedback(null);
+  };
+
+  const activePreset = LLM_PROVIDER_PRESETS.find((p) => p.id === selectedPresetId) ?? null;
+
+  let endpointPreview = '';
+  let endpointError = '';
+  if (baseUrl.trim()) {
+    try {
+      endpointPreview = buildChatCompletionsUrl(baseUrl);
+    } catch (err) {
+      endpointError = err instanceof Error ? err.message : 'URL 格式无效';
+    }
+  }
+
+  const handleFetchModels = async () => {
+    if (!baseUrl.trim()) {
+      setFeedback({ ok: false, text: '请先填写 API Base URL。' });
+      return;
+    }
+    setFetchingModels(true);
+    setFeedback(null);
+    try {
+      const res = await onFetchLlmModels({
+        profileId: editingId ?? undefined,
+        baseUrl: baseUrl.trim(),
+        apiKey: apiKey.trim() || undefined,
+      });
+      if (!res.ok) {
+        setFeedback({ ok: false, text: res.error || '拉取模型列表失败。' });
+        return;
+      }
+      setFetchedModels(res.models);
+      if (res.models.length > 0 && !model.trim()) {
+        setModel(res.models[0]);
+      }
+      setFeedback({
+        ok: true,
+        text:
+          res.models.length > 0
+            ? `已拉取 ${res.models.length} 个可用模型，可在下方输入或点选。`
+            : '接口未返回模型列表，请手动填写模型名称。',
+      });
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleTest = async () => {
+    if (!baseUrl.trim() || !model.trim()) {
+      setFeedback({ ok: false, text: '请先填写 API Base URL 与模型名称。' });
+      return;
+    }
+    setTesting(true);
+    setFeedback(null);
+    try {
+      const res = await onTestLlmProfile({
+        profileId: editingId ?? undefined,
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        apiKey: apiKey.trim() || undefined,
+      });
+      if (res.ok) {
+        setFeedback({
+          ok: true,
+          text: `连接成功 (${res.latencyMs}ms) · ${res.model || model.trim()}`,
+        });
+      } else {
+        setFeedback({ ok: false, text: res.error || '连接测试失败。' });
+      }
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSave = async () => {
+    if (!name.trim() || !baseUrl.trim() || !model.trim()) {
+      setFeedback({ ok: false, text: '请填写配置名称、API Base URL 与模型名称。' });
+      return;
+    }
+    setSaving(true);
+    setFeedback(null);
+    try {
+      await onSaveLlmProfile({
+        ...(editingId ? { id: editingId } : {}),
+        name: name.trim(),
+        baseUrl: baseUrl.trim(),
+        model: model.trim(),
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        ...(clearApiKey ? { clearApiKey: true } : {}),
+        setActive: true,
+      });
+      setEditorOpen(false);
+      setEditingId(null);
+      setApiKey('');
+      setClearApiKey(false);
+      setFeedback(null);
+    } catch (err) {
+      setFeedback({ ok: false, text: err instanceof Error ? err.message : String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div ref={sectionRef} className="pt-4 border-t border-slate-100 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Bot className="w-3.5 h-3.5 text-violet-600 shrink-0" />
+          <span className="text-xs font-medium text-slate-700">AI 大模型 API 源配置</span>
+        </div>
+        {!editorOpen && (
+          <button
+            type="button"
+            onClick={openNewEditor}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-violet-200 bg-violet-50 text-[11px] font-medium text-violet-700 hover:bg-violet-100 transition"
+          >
+            <Plus className="w-3 h-3" />
+            新增 API 源
+          </button>
+        )}
+      </div>
+
+      <p className="text-[11px] text-slate-500 leading-relaxed">
+        支持所有 OpenAI 兼容协议接口（DeepSeek、硅基流动、通义千问、Kimi、API 中转站及本地 Ollama）。API Key 仅在本机加密保存，不会同步至网盘目录。
+      </p>
+
+      {llmSettings.profiles.length > 0 && (
+        <div className="space-y-1.5">
+          {llmSettings.profiles.map((p) => {
+            const isActive = p.id === llmSettings.activeProfileId;
+            return (
+              <div
+                key={p.id}
+                className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 transition ${
+                  isActive
+                    ? 'border-violet-300 bg-violet-50/70'
+                    : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => void onSetActiveLlmProfile(p.id)}
+                  className="flex-1 min-w-0 text-left"
+                  title="点击切换为当前使用的 AI 模型源"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-medium text-slate-800 truncate">{p.name}</span>
+                    {isActive && (
+                      <span className="rounded-full bg-violet-600 px-1.5 py-0.2 text-[10px] font-medium text-white shrink-0">
+                        当前使用
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-500 truncate mt-0.5">
+                    {p.model} · {p.baseUrl}
+                    {p.hasApiKey ? ` · ${p.apiKeyMasked}` : ' · 无 Key'}
+                  </div>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    title="编辑配置"
+                    onClick={() => openEditEditor(p)}
+                    className="p-1.5 rounded border border-slate-200 bg-white text-slate-500 hover:text-violet-700 hover:border-violet-300 transition"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="删除配置"
+                    onClick={() => void onDeleteLlmProfile(p.id)}
+                    className="p-1.5 rounded border border-slate-200 bg-white text-slate-400 hover:text-rose-600 hover:border-rose-200 transition"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {editorOpen && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-slate-800">
+              {editingProfile ? `编辑 API 源：${editingProfile.name}` : '添加 API 源'}
+            </span>
+            {llmSettings.profiles.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorOpen(false);
+                  setEditingId(null);
+                  setFeedback(null);
+                }}
+                className="text-[11px] text-slate-500 hover:text-slate-800"
+              >
+                收起
+              </button>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-violet-200/80 bg-violet-50/70 px-3 py-2 text-[11px] text-violet-900 leading-relaxed">
+            <strong>新手 3 步上手：</strong>① 点下方平台（推荐带「免费」标签的智谱或硅基流动）自动填好地址 → ② 点右侧链接复制 <code className="text-violet-700">sk-...</code> 密钥粘贴 → ③ 点「测试连接」通过后「保存并启用」。
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {LLM_PROVIDER_PRESETS.map((preset) => {
+              const selected = selectedPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] transition ${
+                    selected
+                      ? 'border-violet-400 bg-violet-100 text-violet-900 font-medium'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:text-violet-700'
+                  }`}
+                >
+                  <span>{preset.label}</span>
+                  {preset.badge && (
+                    <span className="rounded bg-emerald-100 px-1 py-0.2 text-[9.5px] font-semibold text-emerald-700">
+                      {preset.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {activePreset && (
+            <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-600">
+              <span className="leading-relaxed">{activePreset.guide}</span>
+              <button
+                type="button"
+                onClick={() => void onOpenExternalUrl(activePreset.keyUrl)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-violet-200 bg-violet-50 text-[10.5px] font-medium text-violet-700 hover:bg-violet-100 shrink-0 transition"
+              >
+                <span>{activePreset.keyLinkLabel}</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">配置名称</label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如 DeepSeek"
+                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">API Key（本地 Ollama 可留空）</label>
+              <div className="relative">
+                <input
+                  type={showKey ? 'text' : 'password'}
+                  value={apiKey}
+                  onChange={(e) => {
+                    setApiKey(e.target.value);
+                    if (e.target.value.trim()) setClearApiKey(false);
+                  }}
+                  placeholder={
+                    editingProfile?.hasApiKey && !clearApiKey
+                      ? `已保存 (${editingProfile.apiKeyMasked})，留空不变`
+                      : 'sk-...'
+                  }
+                  className="w-full rounded-lg border border-slate-200 bg-white pl-2.5 pr-7 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((v) => !v)}
+                  title={showKey ? '隐藏密钥' : '显示密钥'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  {showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              {editingProfile?.hasApiKey && !apiKey && !clearApiKey && (
+                <button
+                  type="button"
+                  onClick={() => setClearApiKey(true)}
+                  className="mt-1 text-[10px] text-slate-400 hover:text-rose-600"
+                >
+                  清除已保存密钥
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">
+              API Base URL（结尾加 <code className="text-violet-700">#</code> 可强制锁定原始路径）
+            </label>
+            <input
+              type="text"
+              value={baseUrl}
+              onChange={(e) => setBaseUrl(e.target.value)}
+              placeholder="https://api.deepseek.com/v1"
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
+            />
+            {(endpointPreview || endpointError) && (
+              <div className={`mt-1 text-[10px] font-mono truncate ${endpointError ? 'text-amber-700' : 'text-slate-400'}`}>
+                {endpointError || `请求地址：${endpointPreview}`}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-medium text-slate-600">模型名称 (Model)</label>
+              <button
+                type="button"
+                disabled={fetchingModels}
+                onClick={() => void handleFetchModels()}
+                className="inline-flex items-center gap-1 text-[11px] text-violet-700 hover:underline disabled:opacity-50"
+              >
+                {fetchingModels && <Loader2 className="w-3 h-3 animate-spin" />}
+                {fetchingModels ? '拉取中...' : '拉取模型列表'}
+              </button>
+            </div>
+            <input
+              type="text"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder="例如 deepseek-chat / gpt-4o / qwen-plus"
+              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
+            />
+            {fetchedModels.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                {fetchedModels.slice(0, 30).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setModel(m)}
+                    className={`px-2 py-0.5 rounded border text-[10px] font-mono transition ${
+                      model === m
+                        ? 'border-violet-400 bg-violet-100 text-violet-900'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-violet-300'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {feedback && (
+            <div
+              className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                feedback.ok
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-amber-200 bg-amber-50 text-amber-800'
+              }`}
+            >
+              {feedback.text}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={testing}
+              onClick={() => void handleTest()}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-violet-300 hover:text-violet-700 disabled:opacity-50 transition"
+            >
+              {testing && <Loader2 className="w-3 h-3 animate-spin" />}
+              {testing ? '测试中...' : '测试连接'}
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-lg bg-violet-600 text-xs font-medium text-white hover:bg-violet-700 disabled:opacity-50 transition"
+            >
+              {saving ? '保存中...' : '保存并启用'}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SettingsModal({
   open,
   dataDir,
   appVersion,
   connectorStatus = null,
+  llmSettings = { profiles: [], activeProfileId: null },
+  focusSection = null,
   autoCheckNonce = 0,
   onClose,
   onSelectDataDir,
   onOpenDataDir,
   onResetConnectorToken,
+  onSaveLlmProfile,
+  onDeleteLlmProfile,
+  onSetActiveLlmProfile,
+  onTestLlmProfile,
+  onFetchLlmModels,
   onCheckForUpdates,
   onDownloadUpdate,
   onCancelUpdateDownload,
@@ -686,11 +1277,27 @@ export function SettingsModal({
   dataDir: string;
   appVersion: string;
   connectorStatus?: ConnectorStatusInfo | null;
+  llmSettings?: LlmSettingsState;
+  focusSection?: 'llm' | null;
   autoCheckNonce?: number;
   onClose: () => void;
   onSelectDataDir: () => Promise<void>;
   onOpenDataDir: (subDir?: 'pdfs' | 'docs' | 'snapshots') => Promise<void>;
   onResetConnectorToken?: () => Promise<void>;
+  onSaveLlmProfile?: (input: SaveLlmProfileInput) => Promise<void>;
+  onDeleteLlmProfile?: (profileId: string) => Promise<void>;
+  onSetActiveLlmProfile?: (profileId: string) => Promise<void>;
+  onTestLlmProfile?: (input: {
+    profileId?: string;
+    baseUrl: string;
+    model: string;
+    apiKey?: string;
+  }) => Promise<LlmTestResult>;
+  onFetchLlmModels?: (input: {
+    profileId?: string;
+    baseUrl: string;
+    apiKey?: string;
+  }) => Promise<LlmListModelsResult>;
   onCheckForUpdates: () => Promise<UpdateCheckResult>;
   onDownloadUpdate: (input: DownloadUpdateInput) => Promise<UpdateDownloadState>;
   onCancelUpdateDownload: () => Promise<void>;
@@ -706,6 +1313,15 @@ export function SettingsModal({
   const [copiedToken, setCopiedToken] = useState(false);
   const [resettingToken, setResettingToken] = useState(false);
   const lastAutoCheckNonceRef = useRef(0);
+  const llmSectionRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (open && focusSection === 'llm') {
+      requestAnimationFrame(() => {
+        llmSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+  }, [open, focusSection]);
 
   useEffect(() => {
     if (!open) {
@@ -807,7 +1423,7 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-[1px] p-4">
-      <div className="w-full max-w-lg max-h-[88vh] flex flex-col rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
+      <div className="w-full max-w-xl max-h-[88vh] flex flex-col rounded-xl bg-white border border-slate-200 shadow-xl overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-100 shrink-0">
           <h3 className="font-semibold text-slate-900 text-sm">应用设置</h3>
           <button
@@ -925,6 +1541,23 @@ export function SettingsModal({
               </p>
             </div>
           )}
+
+          {onSaveLlmProfile &&
+            onDeleteLlmProfile &&
+            onSetActiveLlmProfile &&
+            onTestLlmProfile &&
+            onFetchLlmModels && (
+              <LlmSettingsSection
+                llmSettings={llmSettings}
+                sectionRef={llmSectionRef}
+                onSaveLlmProfile={onSaveLlmProfile}
+                onDeleteLlmProfile={onDeleteLlmProfile}
+                onSetActiveLlmProfile={onSetActiveLlmProfile}
+                onTestLlmProfile={onTestLlmProfile}
+                onFetchLlmModels={onFetchLlmModels}
+                onOpenExternalUrl={onOpenExternalUrl}
+              />
+            )}
 
           <div className="pt-4 border-t border-slate-100 space-y-2.5">
             <div className="flex items-center justify-between gap-2">

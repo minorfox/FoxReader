@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-05
+
+### Added
+
+- Built-in **「AI 分析」** paper analysis panel in the right sidebar supporting both PDF and Markdown documents: 4 built-in 1-click academic presets (全文速读总结 / 方法与公式拆解 / 实验与消融审视 / 审稿优缺点评估), multi-turn SSE streaming chat with collapsible reasoning (`reasoning_content` / `<think>`), clickable `[P.x]` PDF page jumps, 1-click「追加到笔记」, and SQLite-persisted conversation history (`paper_ai_messages`) for OneDrive sync.
+- Multi-source OpenAI-compatible LLM provider configuration in `SettingsModal` with Electron `safeStorage` local key encryption, model list auto-fetching, connection testing, 3-step beginner onboarding, built-in free/local presets (智谱 GLM-4-Flash, 硅基流动, Ollama, plus DeepSeek / 通义千问 / Kimi / OpenAI), and a zero-config Web AI fallback (1-click copy「模板 + 论文全文」and jump to DeepSeek / Kimi / 豆包 / ChatGPT).
+- Horizontal drag-to-resize right sidebar (`300px–960px` with viewport-safe clamping, `localStorage` persistence, double-click default reset, and keyboard arrow/`Home` adjustment).
+- OS default-app double-click open support for `.pdf` / `.md` / `.markdown` (cold-start argument queue, warm `second-instance` / macOS `open-file` handling, `electron-builder` `fileAssociations`, and automatic filter reset so opened files focus immediately).
+
+### Improved
+
+- Browser extension (`v0.5.0`) and local connector streaming overhaul: background silent import queue surviving popup close with MV3 Service Worker keepalive, toolbar badge & completion notifications, streaming PDF download with `%PDF-` early validation, streaming disk write + `O(1)` atomic rename in `FoxReaderData/pdfs/`, and per-stage download/storage timing breakdown.
+- Upgraded right-sidebar Markdown note preview with `remark-math` + `rehype-katex` formula rendering.
+
+### Fixed
+
+- Fixed stuck window-wide file drag-and-drop overlay when dragging files outside the FoxReader window or dropping onto sidebar folders via capture-phase window drag tracking, viewport boundary detection, and an inactivity watchdog.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added

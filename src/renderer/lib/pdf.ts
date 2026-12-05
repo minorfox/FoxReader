@@ -100,3 +100,125 @@ export async function extractPdfMetadata(sha256: string): Promise<ExtractedPdfIn
     return null;
   }
 }
+
+export interface ExtractedPaperTextResult {
+  text: string;
+  extractedPages: number;
+  totalPages: number;
+  truncated: boolean;
+}
+
+const MAX_TEXT_CACHE_ENTRIES = 12;
+const extractedTextCache = new Map<string, ExtractedPaperTextResult>();
+
+function formatPdfPageTextItems(rawItems: Array<Record<string, unknown>>): string {
+  const parts: string[] = [];
+  let prevY: number | null = null;
+
+  for (const item of rawItems) {
+    const str = typeof item.str === 'string' ? item.str : '';
+    const hasEol = item.hasEOL === true;
+    const transform = Array.isArray(item.transform) ? (item.transform as number[]) : null;
+    const y = transform ? transform[5] : null;
+
+    if (prevY !== null && y !== null && Math.abs(y - prevY) > 6 && parts.length > 0) {
+      const last = parts[parts.length - 1];
+      if (!last.endsWith('\n')) parts.push('\n');
+    }
+
+    if (str.length > 0) {
+      if (
+        parts.length > 0 &&
+        !parts[parts.length - 1].endsWith('\n') &&
+        !parts[parts.length - 1].endsWith(' ') &&
+        !str.startsWith(' ') &&
+        !/^[,.;:!?)\]]/.test(str)
+      ) {
+        parts.push(' ');
+      }
+      parts.push(str);
+    }
+
+    if (hasEol) {
+      parts.push('\n');
+    }
+    if (y !== null) {
+      prevY = y;
+    }
+  }
+
+  return parts
+    .join('')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Extracts readable full-paper text annotated with `[P.x]` page markers for grounded LLM analysis.
+ * Results are LRU-cached per `sha256` so follow-up turns in the same paper require zero re-parsing.
+ */
+export async function extractPdfFullTextWithPages(
+  sha256: string,
+  maxChars = 90_000,
+): Promise<ExtractedPaperTextResult> {
+  const cacheKey = `${sha256}:${maxChars}`;
+  const cached = extractedTextCache.get(cacheKey);
+  if (cached) {
+    extractedTextCache.delete(cacheKey);
+    extractedTextCache.set(cacheKey, cached);
+    return cached;
+  }
+
+  const loadingTask = pdfjsLib.getDocument(getPdfDocumentOptions(sha256));
+  const doc = await loadingTask.promise;
+
+  try {
+    const totalPages = doc.numPages;
+    const pageBlocks: string[] = [];
+    let totalChars = 0;
+    let extractedPages = 0;
+    let truncated = false;
+
+    for (let pageNum = 1; pageNum <= totalPages; pageNum += 1) {
+      const page = await doc.getPage(pageNum);
+      const textContent = await page.getTextContent();
+      const pageText = formatPdfPageTextItems(textContent.items as Array<Record<string, unknown>>);
+      if (!pageText) {
+        extractedPages = pageNum;
+        continue;
+      }
+
+      const block = `--- [P.${pageNum}] ---\n${pageText}`;
+      if (totalChars + block.length > maxChars) {
+        const remaining = maxChars - totalChars;
+        if (remaining > 300) {
+          pageBlocks.push(`${block.slice(0, remaining)}\n...[本页内容已达上下文上限并截断]`);
+          extractedPages = pageNum;
+        }
+        truncated = true;
+        break;
+      }
+
+      pageBlocks.push(block);
+      totalChars += block.length + 2;
+      extractedPages = pageNum;
+    }
+
+    const result: ExtractedPaperTextResult = {
+      text: pageBlocks.join('\n\n'),
+      extractedPages,
+      totalPages,
+      truncated,
+    };
+
+    if (extractedTextCache.size >= MAX_TEXT_CACHE_ENTRIES) {
+      const oldestKey = extractedTextCache.keys().next().value;
+      if (oldestKey) extractedTextCache.delete(oldestKey);
+    }
+    extractedTextCache.set(cacheKey, result);
+    return result;
+  } finally {
+    await doc.destroy().catch(() => undefined);
+  }
+}

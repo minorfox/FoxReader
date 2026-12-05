@@ -9,6 +9,8 @@ const metaChips = document.getElementById('metaChips');
 const folderSelect = document.getElementById('folderSelect');
 const importBtn = document.getElementById('importBtn');
 const feedbackBox = document.getElementById('feedbackBox');
+const jobsSection = document.getElementById('jobsSection');
+const jobsList = document.getElementById('jobsList');
 const toggleConfigBtn = document.getElementById('toggleConfigBtn');
 const refreshBtn = document.getElementById('refreshBtn');
 const configPanel = document.getElementById('configPanel');
@@ -31,6 +33,61 @@ function showFeedback(kind, text) {
   }
   feedbackBox.className = `feedback ${kind}`;
   feedbackBox.textContent = text;
+}
+
+function renderJobs(active = [], recent = []) {
+  const combined = [...active, ...recent.slice(0, 3)];
+  jobsList.innerHTML = '';
+
+  if (combined.length === 0) {
+    jobsSection.classList.add('hidden');
+    return;
+  }
+
+  for (const job of combined) {
+    const item = document.createElement('div');
+    const stageClass =
+      job.stage === 'done'
+        ? 'job-done'
+        : job.stage === 'duplicate'
+          ? 'job-duplicate'
+          : job.stage === 'error'
+            ? 'job-error'
+            : 'job-running';
+    item.className = `job-item ${stageClass}`;
+
+    const titleEl = document.createElement('div');
+    titleEl.className = 'job-title';
+    titleEl.textContent = job.paperTitle || job.title || job.fileName || 'paper.pdf';
+    item.appendChild(titleEl);
+
+    const statusEl = document.createElement('div');
+    statusEl.className = 'job-status';
+    statusEl.textContent = job.statusText || '';
+    item.appendChild(statusEl);
+
+    if (job.stage === 'downloading' || job.stage === 'uploading') {
+      const track = document.createElement('div');
+      track.className = 'job-progress-track';
+      const bar = document.createElement('div');
+      if (job.stage === 'uploading') {
+        bar.className = 'job-progress-bar';
+        bar.style.width = '100%';
+      } else if (job.totalBytes > 0 && job.downloadedBytes > 0) {
+        const pct = Math.min(100, Math.max(4, Math.round((job.downloadedBytes / job.totalBytes) * 100)));
+        bar.className = 'job-progress-bar';
+        bar.style.width = `${pct}%`;
+      } else {
+        bar.className = 'job-progress-bar indeterminate';
+      }
+      track.appendChild(bar);
+      item.appendChild(track);
+    }
+
+    jobsList.appendChild(item);
+  }
+
+  jobsSection.classList.remove('hidden');
 }
 
 function renderFolderOptions(folders, selectedFolderId) {
@@ -100,10 +157,15 @@ async function loadPopup() {
   configPortInput.value = String(port);
   configTokenInput.value = stored.token || '';
 
-  const [pingRes, detectRes] = await Promise.all([
+  const [pingRes, detectRes, jobsRes] = await Promise.all([
     chrome.runtime.sendMessage({ type: 'PING_FOXREADER' }),
     chrome.runtime.sendMessage({ type: 'DETECT_ACTIVE_TAB' }),
+    chrome.runtime.sendMessage({ type: 'GET_JOBS_STATE' }),
   ]);
+
+  if (jobsRes?.ok) {
+    renderJobs(jobsRes.active || [], jobsRes.recent || []);
+  }
 
   detectedInfo = detectRes?.info || null;
   if (detectedInfo) {
@@ -151,6 +213,16 @@ async function loadPopup() {
   }
 }
 
+chrome.runtime.onMessage.addListener((message) => {
+  if (message?.type === 'JOBS_UPDATED') {
+    renderJobs(message.active || [], message.recent || []);
+    const latest = message.recent?.[0];
+    if (latest?.authError) {
+      void loadPopup();
+    }
+  }
+});
+
 saveTokenBtn.addEventListener('click', async () => {
   const token = tokenInput.value.trim();
   if (!token) {
@@ -190,7 +262,7 @@ importBtn.addEventListener('click', async () => {
   }
 
   importBtn.disabled = true;
-  importBtn.textContent = '正在抓取并导入...';
+  importBtn.textContent = '正在加入后台任务...';
   showFeedback('', '');
 
   try {
@@ -198,7 +270,7 @@ importBtn.addEventListener('click', async () => {
     await chrome.storage.local.set({ lastFolderId: folderSelect.value });
 
     const res = await chrome.runtime.sendMessage({
-      type: 'IMPORT_PDF',
+      type: 'ENQUEUE_IMPORT',
       payload: {
         ...(detectedInfo || {}),
         pdfUrl,
@@ -214,15 +286,17 @@ importBtn.addEventListener('click', async () => {
     }
 
     if (!res?.ok) {
-      showFeedback('feedback-err', res?.error || '导入失败。');
+      showFeedback('feedback-err', res?.error || '加入后台任务失败。');
       return;
     }
 
-    if (res.status === 'duplicate') {
-      showFeedback('feedback-info', `库中已存在该论文（SHA-256 去重）：${res.paper?.title || ''}`);
-    } else {
-      showFeedback('feedback-ok', `已成功导入 FoxReader：${res.paper?.title || ''}`);
-    }
+    renderJobs(res.active || [], res.recent || []);
+    showFeedback(
+      'feedback-info',
+      res.alreadyRunning
+        ? '该 PDF 已在后台抓取中，可随时关闭弹窗继续浏览。'
+        : '已转入后台静默抓取，可随时点击页面外部关闭弹窗，完成后会弹出通知。',
+    );
   } finally {
     importBtn.disabled = false;
     importBtn.textContent = '一键导入到 FoxReader';

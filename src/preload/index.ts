@@ -6,7 +6,10 @@ import type {
   EnrichPaperOnlineInput,
   FoxReaderApi,
   ImportPdfItemResult,
+  LlmStreamEvent,
   PaperListQuery,
+  SaveLlmProfileInput,
+  StartPaperAiStreamInput,
   UpdateAnnotationInput,
   UpdateDownloadState,
   UpdatePaperMetadataInput,
@@ -22,6 +25,16 @@ const api: FoxReaderApi = {
     ipcRenderer.on('app:externalPaperImported', handler);
     return () => {
       ipcRenderer.removeListener('app:externalPaperImported', handler);
+    };
+  },
+  consumePendingOpenFiles: () => ipcRenderer.invoke('app:consumePendingOpenFiles'),
+  onOpenFilesRequested: (listener: (filePaths: string[]) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, filePaths: string[]) => {
+      listener(filePaths);
+    };
+    ipcRenderer.on('app:openFilesRequested', handler);
+    return () => {
+      ipcRenderer.removeListener('app:openFilesRequested', handler);
     };
   },
   selectDataDir: () => ipcRenderer.invoke('app:selectDataDir'),
@@ -106,6 +119,27 @@ const api: FoxReaderApi = {
   getPaperNote: (paperId: string) => ipcRenderer.invoke('notes:get', paperId),
   savePaperNote: (paperId: string, contentMd: string) =>
     ipcRenderer.invoke('notes:save', paperId, contentMd),
+  saveLlmProfile: (input: SaveLlmProfileInput) => ipcRenderer.invoke('llm:saveProfile', input),
+  deleteLlmProfile: (profileId: string) => ipcRenderer.invoke('llm:deleteProfile', profileId),
+  setActiveLlmProfile: (profileId: string) => ipcRenderer.invoke('llm:setActiveProfile', profileId),
+  testLlmProfile: (input: { profileId?: string; baseUrl: string; model: string; apiKey?: string }) =>
+    ipcRenderer.invoke('llm:testProfile', input),
+  fetchLlmModels: (input: { profileId?: string; baseUrl: string; apiKey?: string }) =>
+    ipcRenderer.invoke('llm:fetchModels', input),
+  listPaperAiMessages: (paperId: string) => ipcRenderer.invoke('ai:listMessages', paperId),
+  deletePaperAiMessage: (messageId: string) => ipcRenderer.invoke('ai:deleteMessage', messageId),
+  clearPaperAiMessages: (paperId: string) => ipcRenderer.invoke('ai:clearMessages', paperId),
+  startPaperAiStream: (input: StartPaperAiStreamInput) => ipcRenderer.invoke('ai:startStream', input),
+  cancelPaperAiStream: (requestId: string) => ipcRenderer.invoke('ai:cancelStream', requestId),
+  onLlmStreamEvent: (listener: (event: LlmStreamEvent) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: LlmStreamEvent) => {
+      listener(payload);
+    };
+    ipcRenderer.on('app:llmStreamEvent', handler);
+    return () => {
+      ipcRenderer.removeListener('app:llmStreamEvent', handler);
+    };
+  },
   acknowledgeLockWarning: () => ipcRenderer.invoke('app:acknowledgeLockWarning'),
   quitApp: () => ipcRenderer.invoke('app:quit'),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),

@@ -187,6 +187,10 @@
   color: #7c3aed;
   text-decoration: underline;
 }
+.fox-markdown .katex-display {
+  overflow-x: auto;
+  padding: 0.35rem 0;
+}
 
 /* Full-page Markdown document reader typography */
 .fox-markdown-doc {

@@ -49,6 +49,8 @@ jobs:
           npm run test:updater
           npm run test:db
           npm run test:connector
+          npm run test:open-file
+          npm run test:llm
 
       - name: Build & package application
         env:

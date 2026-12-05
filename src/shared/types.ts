@@ -157,11 +157,109 @@ export interface ConnectorStatusInfo {
   error?: string;
 }
 
+export interface LlmProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  apiKeyMasked: string;
+  temperature?: number;
+  updatedAt: number;
+}
+
+export interface SaveLlmProfileInput {
+  id?: string;
+  name: string;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+  temperature?: number;
+  setActive?: boolean;
+}
+
+export interface LlmSettingsState {
+  profiles: LlmProfile[];
+  activeProfileId: string | null;
+}
+
+export interface LlmTestResult {
+  ok: boolean;
+  latencyMs: number;
+  model?: string;
+  replyPreview?: string;
+  error?: string;
+}
+
+export interface LlmListModelsResult {
+  ok: boolean;
+  models: string[];
+  error?: string;
+}
+
+export interface PaperAiMessage {
+  id: string;
+  paperId: string;
+  role: 'user' | 'assistant';
+  contentMd: string;
+  reasoningMd: string;
+  modelLabel: string;
+  promptPreset: string;
+  createdAt: number;
+}
+
+export interface LlmChatTurn {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface StartPaperAiStreamInput {
+  requestId: string;
+  paperId: string;
+  profileId?: string;
+  promptPreset?: string;
+  userPrompt: string;
+  paperContext: string;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+export type LlmStreamEvent =
+  | {
+      requestId: string;
+      paperId: string;
+      type: 'delta';
+      contentDelta?: string;
+      reasoningDelta?: string;
+    }
+  | {
+      requestId: string;
+      paperId: string;
+      type: 'done';
+      userMessage: PaperAiMessage;
+      assistantMessage: PaperAiMessage;
+    }
+  | {
+      requestId: string;
+      paperId: string;
+      type: 'aborted';
+      userMessage?: PaperAiMessage;
+      assistantMessage?: PaperAiMessage;
+    }
+  | {
+      requestId: string;
+      paperId: string;
+      type: 'error';
+      error: string;
+      userMessage?: PaperAiMessage;
+    };
+
 export interface AppSettings {
   dataDir: string;
   appVersion?: string;
   lockWarning?: DataDirLockInfo | null;
   connector?: ConnectorStatusInfo;
+  llm?: LlmSettingsState;
 }
 
 export interface LibraryOverview {
@@ -313,6 +411,8 @@ export interface FoxReaderApi {
   getSettings: () => Promise<AppSettings>;
   resetConnectorToken: () => Promise<ConnectorStatusInfo>;
   onExternalPaperImported: (listener: (result: ImportPdfItemResult) => void) => () => void;
+  consumePendingOpenFiles: () => Promise<string[]>;
+  onOpenFilesRequested: (listener: (filePaths: string[]) => void) => () => void;
   selectDataDir: () => Promise<AppSettings | null>;
   openDataDir: (subDir?: 'pdfs' | 'docs' | 'snapshots') => Promise<void>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
@@ -357,6 +457,26 @@ export interface FoxReaderApi {
   deleteTag: (tagId: string) => Promise<void>;
   getPaperNote: (paperId: string) => Promise<PaperNote>;
   savePaperNote: (paperId: string, contentMd: string) => Promise<PaperNote>;
+  saveLlmProfile: (input: SaveLlmProfileInput) => Promise<LlmSettingsState>;
+  deleteLlmProfile: (profileId: string) => Promise<LlmSettingsState>;
+  setActiveLlmProfile: (profileId: string) => Promise<LlmSettingsState>;
+  testLlmProfile: (input: {
+    profileId?: string;
+    baseUrl: string;
+    model: string;
+    apiKey?: string;
+  }) => Promise<LlmTestResult>;
+  fetchLlmModels: (input: {
+    profileId?: string;
+    baseUrl: string;
+    apiKey?: string;
+  }) => Promise<LlmListModelsResult>;
+  listPaperAiMessages: (paperId: string) => Promise<PaperAiMessage[]>;
+  deletePaperAiMessage: (messageId: string) => Promise<void>;
+  clearPaperAiMessages: (paperId: string) => Promise<void>;
+  startPaperAiStream: (input: StartPaperAiStreamInput) => Promise<{ ok: boolean; error?: string }>;
+  cancelPaperAiStream: (requestId: string) => Promise<void>;
+  onLlmStreamEvent: (listener: (event: LlmStreamEvent) => void) => () => void;
   acknowledgeLockWarning: () => Promise<void>;
   quitApp: () => Promise<void>;
   getPathForFile: (file: File) => string;

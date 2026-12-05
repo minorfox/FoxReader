@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/minorfox/FoxReader/releases"><img src="https://img.shields.io/badge/Release-v0.4.0-7c3aed" alt="Release v0.4.0" /></a>
+  <a href="https://github.com/minorfox/FoxReader/releases"><img src="https://img.shields.io/badge/Release-v0.5.0-7c3aed" alt="Release v0.5.0" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="MIT License" /></a>
 </p>
 
@@ -24,17 +24,18 @@
 - **完整中文 / 双栏学术 PDF 支持**：内置 `pdfjs-dist` CMap 与标准字体资源，支持双栏选区清洗（不跨栏错乱）、五色文本高亮、公式/图表区域框选截图（`Alt + 拖拽`）、PDF ↔ 批注双向定位与页内 `Ctrl+F` 搜索。
 - **整篇笔记与全局全文检索**：每篇论文独立配备支持编辑/预览的 Markdown 笔记（500ms 防抖自动保存），并通过 SQLite FTS5 + 中文子串检索同时检索标题、作者、标签、高亮摘录、单条备注与整篇笔记。
 - **单目录可迁移（支持 OneDrive 多机接力同步）**：所有数据集中于可自定义路径的 `FoxReaderData/` 目录（仅需同步该目录，无需同步程序源码）；内置 SQLite 单文件 `DELETE` 日志模式与 `.foxreader.lock` 占用锁提醒，避免网盘冲突副本。
+- **内置多源 AI 论文分析（可选）**：右侧栏支持自备/免费 OpenAI 兼容 API（含智谱免费模型、硅基流动等预设与本地 Ollama 加密存储）、免配置网页 AI 联动、LaTeX 公式与 `[P.x]` 页码联动跳转、一键存入笔记，以及右侧栏拖拽调宽。
 
 ## 下载与安装（开箱即用）
 
 前往 [GitHub Releases](https://github.com/minorfox/FoxReader/releases) 下载对应平台安装包（由 [GitHub Actions](./.github/workflows/release.yml) 基于公开源码自动构建，并附带 `SHA256SUMS.txt` 校验文件）：
 
 - **Windows（x64）**：
-  - 安装版：`FoxReader.Setup.0.4.0.exe`
-  - 绿色免安装版：`FoxReader.0.4.0.exe`
+  - 安装版：`FoxReader.Setup.0.5.0.exe`
+  - 绿色免安装版：`FoxReader.0.5.0.exe`
   - > **Windows SmartScreen 提示说明**：个人开源项目未购买商业代码签名证书，首次运行若弹出「Windows 已保护你的电脑」，点击 **「更多信息 → 仍要运行」** 即可（也可在 Release 页核对 SHA-256 校验值）。
 - **macOS（Apple Silicon / Intel）**：
-  - 安装镜像：`FoxReader-0.4.0-arm64.dmg` / `FoxReader-0.4.0.dmg`
+  - 安装镜像：`FoxReader-0.5.0-arm64.dmg` / `FoxReader-0.5.0.dmg`
   - > **macOS「已损坏，无法打开」说明**：开源项目未购买商业 Apple Developer ID 公证，通过浏览器直接下载安装或覆盖升级时，macOS Gatekeeper 会写入 `com.apple.quarantine` 隔离标记并误报「已损坏」（并非安装包损坏）。将 `FoxReader.app` 拖入「应用程序」后，在终端执行系统完整路径命令即可正常打开（使用 `/usr/bin/xattr` 可避免 Conda / Homebrew 同名工具报 `invalid option`）：
     > ```bash
     > /usr/bin/xattr -r -d com.apple.quarantine /Applications/FoxReader.app
@@ -46,7 +47,7 @@
 仓库内 [`chrome-extension/`](./chrome-extension/README.md) 目录下提供了配套的 Manifest V3 浏览器扩展：
 
 1. 启动桌面端 FoxReader，进入「设置 → Chrome 浏览器插件连接」复制 32 位配对码。
-2. 从 GitHub Releases 下载并解压 `FoxReader-Chrome-Extension-0.4.0.zip`（或直接使用仓库 `chrome-extension/` 目录），在 Chrome 打开 `chrome://extensions/` → 开启右上角「开发者模式」→「加载已解压的扩展程序」选中扩展文件夹。
+2. 从 GitHub Releases 下载并解压 `FoxReader-Chrome-Extension-0.5.0.zip`（或直接使用仓库 `chrome-extension/` 目录），在 Chrome 打开 `chrome://extensions/` → 开启右上角「开发者模式」→「加载已解压的扩展程序」选中扩展文件夹。
 3. 在论文详情页或 PDF 页面点击插件图标即可带当前浏览器登录 Cookie 一键抓取 PDF 与元信息并导入指定文件夹。
 
 ## 数据目录结构

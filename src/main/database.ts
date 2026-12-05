@@ -13,6 +13,7 @@ import type {
   LibraryOverview,
   NormalizedRect,
   Paper,
+  PaperAiMessage,
   PaperFileStatus,
   PaperFileType,
   PaperListQuery,
@@ -182,6 +183,28 @@ async function copyFileAtomically(
     await fs.promises.rename(tmpPath, destPath);
   } catch (err) {
     await fs.promises.rm(tmpPath, { force: true }).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function moveFileAtomically(
+  sourcePath: string,
+  destPath: string,
+  expectedSize: number,
+): Promise<void> {
+  await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+  if (fs.existsSync(destPath)) {
+    await fs.promises.rm(destPath, { force: true });
+  }
+  try {
+    await fs.promises.rename(sourcePath, destPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code === 'EXDEV' || code === 'EPERM' || code === 'EACCES') {
+      await copyFileAtomically(sourcePath, destPath, expectedSize);
+      await fs.promises.rm(sourcePath, { force: true }).catch(() => undefined);
+      return;
+    }
     throw err;
   }
 }
@@ -384,6 +407,17 @@ export class FoxReaderDatabase {
         updated_at INTEGER NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS paper_ai_messages (
+        id TEXT PRIMARY KEY,
+        paper_id TEXT NOT NULL REFERENCES papers(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+        content_md TEXT NOT NULL,
+        reasoning_md TEXT NOT NULL DEFAULT '',
+        model_label TEXT NOT NULL DEFAULT '',
+        prompt_preset TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL
+      );
+
       CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
         paper_id UNINDEXED,
         title,
@@ -399,6 +433,7 @@ export class FoxReaderDatabase {
       CREATE INDEX IF NOT EXISTS idx_papers_folder ON papers(folder_id);
       CREATE INDEX IF NOT EXISTS idx_papers_status ON papers(status);
       CREATE INDEX IF NOT EXISTS idx_annotations_paper ON annotations(paper_id, page_number);
+      CREATE INDEX IF NOT EXISTS idx_paper_ai_messages_paper ON paper_ai_messages(paper_id, created_at);
     `);
     this.migrateSchema();
   }
@@ -970,6 +1005,104 @@ export class FoxReaderDatabase {
     }
   }
 
+  public async importPreparedPdfFile(params: {
+    tempPath: string;
+    sha256: string;
+    fileSize: number;
+    fileName: string;
+    folderId: string | null;
+    dataDir: string;
+    metadata?: {
+      title?: string;
+      authors?: string;
+      affiliations?: string;
+      year?: number | null;
+      doi?: string;
+      arxivId?: string;
+      venue?: string;
+    };
+  }): Promise<ImportPdfItemResult> {
+    const { tempPath, sha256, fileSize, fileName, folderId, dataDir, metadata } = params;
+    try {
+      const existing = this.getPaperBySha256(sha256);
+      if (existing) {
+        const managedPath =
+          existing.fileType === 'md'
+            ? path.join(dataDir, 'docs', `${existing.sha256}.md`)
+            : path.join(dataDir, 'pdfs', `${existing.sha256}.pdf`);
+        if (fileSize > 0 && !(await isManagedFileHealthy(managedPath))) {
+          await moveFileAtomically(tempPath, managedPath, fileSize);
+          return { sourcePath: tempPath, status: 'duplicate', repaired: true, paper: existing };
+        }
+        return { sourcePath: tempPath, status: 'duplicate', paper: existing };
+      }
+
+      let validFolderId: string | null = null;
+      if (folderId) {
+        const folderExists = this.db.prepare('SELECT id FROM folders WHERE id = ?').get(folderId);
+        validFolderId = folderExists ? folderId : null;
+      }
+
+      const id = crypto.randomUUID();
+      const safeName = path.basename(fileName || 'paper.pdf');
+      const fallbackTitle = path.basename(safeName, path.extname(safeName)) || safeName;
+      const now = Date.now();
+
+      const destPath = path.join(dataDir, 'pdfs', `${sha256}.pdf`);
+      if (!(await isManagedFileHealthy(destPath))) {
+        await moveFileAtomically(tempPath, destPath, fileSize);
+      }
+
+      const initialTitle = metadata?.title?.trim() || fallbackTitle;
+      const initialAuthors = metadata?.authors?.trim() || '';
+      const initialAffiliations = metadata?.affiliations?.trim() || '';
+      const initialYear =
+        typeof metadata?.year === 'number' && Number.isInteger(metadata.year) ? metadata.year : null;
+      const initialDoi = metadata?.doi?.trim() || '';
+      const initialArxivId = metadata?.arxivId?.trim() || '';
+      const initialVenue = metadata?.venue?.trim() || '';
+
+      this.runInTransaction(() => {
+        this.db
+          .prepare(
+            `INSERT INTO papers (
+              id, sha256, title, authors, affiliations, year, doi, arxiv_id, venue,
+              folder_id, status, page_count, last_page, last_zoom, file_name, file_type,
+              created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unread', 0, 1, 1.0, ?, 'pdf', ?, ?)`,
+          )
+          .run(
+            id,
+            sha256,
+            initialTitle,
+            initialAuthors,
+            initialAffiliations,
+            initialYear,
+            initialDoi,
+            initialArxivId,
+            initialVenue,
+            validFolderId,
+            safeName,
+            now,
+            now,
+          );
+        this.syncPaperSearchIndex(id);
+      });
+
+      const created = this.getPaperById(id);
+      if (!created) {
+        throw new Error('Failed to load newly inserted paper.');
+      }
+      return { sourcePath: tempPath, status: 'imported', paper: created };
+    } catch (error) {
+      return {
+        sourcePath: tempPath,
+        status: 'error',
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
   public updatePaperMetadata(paperId: string, input: UpdatePaperMetadataInput): Paper {
     const existing = this.db.prepare('SELECT * FROM papers WHERE id = ?').get(paperId) as unknown as PaperRow | undefined;
     if (!existing) {
@@ -1389,5 +1522,83 @@ export class FoxReaderDatabase {
     });
 
     return { paperId, contentMd, updatedAt };
+  }
+
+  public listPaperAiMessages(paperId: string): PaperAiMessage[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, paper_id, role, content_md, reasoning_md, model_label, prompt_preset, created_at
+         FROM paper_ai_messages
+         WHERE paper_id = ?
+         ORDER BY created_at ASC, rowid ASC`,
+      )
+      .all(paperId) as Array<{
+      id: string;
+      paper_id: string;
+      role: 'user' | 'assistant';
+      content_md: string;
+      reasoning_md: string;
+      model_label: string;
+      prompt_preset: string;
+      created_at: number;
+    }>;
+
+    return rows.map((r) => ({
+      id: r.id,
+      paperId: r.paper_id,
+      role: r.role,
+      contentMd: r.content_md,
+      reasoningMd: r.reasoning_md,
+      modelLabel: r.model_label,
+      promptPreset: r.prompt_preset,
+      createdAt: r.created_at,
+    }));
+  }
+
+  public appendPaperAiMessage(input: {
+    paperId: string;
+    role: 'user' | 'assistant';
+    contentMd: string;
+    reasoningMd?: string;
+    modelLabel?: string;
+    promptPreset?: string;
+  }): PaperAiMessage {
+    const paperExists = this.db.prepare('SELECT id FROM papers WHERE id = ?').get(input.paperId);
+    if (!paperExists) {
+      throw new Error('Paper not found.');
+    }
+
+    const id = crypto.randomUUID();
+    const createdAt = Date.now();
+    const reasoningMd = input.reasoningMd ?? '';
+    const modelLabel = input.modelLabel ?? '';
+    const promptPreset = input.promptPreset ?? '';
+
+    this.db
+      .prepare(
+        `INSERT INTO paper_ai_messages (
+          id, paper_id, role, content_md, reasoning_md, model_label, prompt_preset, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, input.paperId, input.role, input.contentMd, reasoningMd, modelLabel, promptPreset, createdAt);
+
+    return {
+      id,
+      paperId: input.paperId,
+      role: input.role,
+      contentMd: input.contentMd,
+      reasoningMd,
+      modelLabel,
+      promptPreset,
+      createdAt,
+    };
+  }
+
+  public deletePaperAiMessage(id: string): void {
+    this.db.prepare('DELETE FROM paper_ai_messages WHERE id = ?').run(id);
+  }
+
+  public clearPaperAiMessages(paperId: string): void {
+    this.db.prepare('DELETE FROM paper_ai_messages WHERE paper_id = ?').run(paperId);
   }
 }

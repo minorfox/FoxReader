@@ -145,14 +145,14 @@ async function main() {
       assert.equal(okFoldersJson.folders.length, 1);
       assert.equal(okFoldersJson.folders[0].id, folder.id);
 
-      // 4. Reject non-PDF HTML login page payload
+      // 4. Reject non-PDF HTML login page payload (including >1KB early magic abort)
       const htmlImportRes = await fetch(`${baseUrl}/api/import`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/pdf',
           'X-FoxReader-Token': token2,
         },
-        body: '<html><body>Please log in</body></html>',
+        body: `<html><body>Please log in ${'x'.repeat(4096)}</body></html>`,
       });
       assert.equal(htmlImportRes.status, 400);
 
@@ -184,6 +184,9 @@ async function main() {
       assert.equal(importJson.status, 'imported');
       assert.equal(importJson.paper.folderId, folder.id);
       assert.equal(importJson.paper.title, metaObj.title);
+      assert.equal(importJson.metrics.bytes, samplePdfBytes.byteLength);
+      assert.equal(typeof importJson.metrics.receiveMs, 'number');
+      assert.equal(typeof importJson.metrics.saveMs, 'number');
 
       const savedPaper = db.getPaperById(importJson.paper.id);
       assert.equal(savedPaper.authors, metaObj.authors);
@@ -211,6 +214,12 @@ async function main() {
       const dupJson = await dupRes.json();
       assert.equal(dupJson.ok, true);
       assert.equal(dupJson.status, 'duplicate');
+
+      // 7. No leftover .connector-tmp-* files in pdfs/
+      const leftoverTemps = fs
+        .readdirSync(path.join(dataDir, 'pdfs'))
+        .filter((f) => f.startsWith('.connector-tmp-'));
+      assert.deepEqual(leftoverTemps, []);
     } finally {
       await server.stop();
       db.close();

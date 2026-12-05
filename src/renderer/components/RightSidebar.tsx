@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
+import remarkMath from 'remark-math';
 import {
   BookMarked,
   BookOpen,
+  Bot,
   Building2,
   Check,
   ChevronDown,
@@ -27,31 +30,45 @@ import {
   getAnnotationColorMeta,
   type Annotation,
   type AnnotationColor,
+  type LlmSettingsState,
   type Paper,
   type PaperNote,
   type UpdateAnnotationInput,
 } from '../../shared/types';
 import { parseFoxPageHref, transformNotePageLinks } from '../lib/notePageLinks';
 import { getSnapshotUrl } from '../lib/pdf';
+import { AiAnalysisPanel } from './AiAnalysisPanel';
 
 type KindFilter = 'all' | 'commented' | 'area';
+export type RightSidebarTab = 'annotations' | 'notes' | 'ai';
 
 interface RightSidebarProps {
+  width: number;
+  isResizing?: boolean;
+  onResizePointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onResizeDoubleClick: () => void;
+  onResizeKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => void;
   selectedPaper: Paper | null;
   annotations: Annotation[];
   note: PaperNote | null;
-  activeTab: 'annotations' | 'notes';
+  activeTab: RightSidebarTab;
   selectedAnnotationId: string | null;
   cardRevealRequest: { id: string; focusComment: boolean; nonce: number } | null;
   reextractingMeta?: boolean;
   enrichingOnline?: boolean;
   currentPdfPage?: number;
-  onChangeTab: (tab: 'annotations' | 'notes') => void;
+  llmSettings: LlmSettingsState;
+  onChangeTab: (tab: RightSidebarTab) => void;
   onJumpToAnnotation: (annotation: Annotation) => void;
   onJumpToPage: (pageNumber: number) => void;
   onUpdateAnnotation: (id: string, input: UpdateAnnotationInput) => Promise<void>;
   onDeleteAnnotation: (id: string) => Promise<void>;
   onSaveNote: (paperId: string, contentMd: string) => Promise<void>;
+  onAppendAiToNote: (paperId: string, markdownToAppend: string) => Promise<void>;
+  onSetActiveLlmProfile: (profileId: string) => Promise<void>;
+  onOpenLlmSettings: () => void;
+  onSuccessToast?: (msg: string) => void;
+  onErrorToast: (msg: string) => void;
   onCopyText: (text: string) => void;
   onCopyBibtex: (paper: Paper) => void;
   onSearchTerm: (term: string) => void;
@@ -459,7 +476,8 @@ function PaperNoteEditor({
           {draft.trim() ? (
             <div className="fox-markdown">
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
+                remarkPlugins={[remarkGfm, remarkMath]}
+                rehypePlugins={[rehypeKatex]}
                 components={{
                   a: ({ href, children, ...rest }) => {
                     const pageNum = parseFoxPageHref(href);
@@ -496,6 +514,11 @@ function PaperNoteEditor({
 }
 
 export function RightSidebar({
+  width,
+  isResizing = false,
+  onResizePointerDown,
+  onResizeDoubleClick,
+  onResizeKeyDown,
   selectedPaper,
   annotations,
   note,
@@ -505,12 +528,18 @@ export function RightSidebar({
   reextractingMeta = false,
   enrichingOnline = false,
   currentPdfPage,
+  llmSettings,
   onChangeTab,
   onJumpToAnnotation,
   onJumpToPage,
   onUpdateAnnotation,
   onDeleteAnnotation,
   onSaveNote,
+  onAppendAiToNote,
+  onSetActiveLlmProfile,
+  onOpenLlmSettings,
+  onSuccessToast,
+  onErrorToast,
   onCopyText,
   onCopyBibtex,
   onSearchTerm,
@@ -540,22 +569,57 @@ export function RightSidebar({
     });
   }, [annotations, colorFilter, kindFilter]);
 
+  const effectiveTab: RightSidebarTab =
+    selectedPaper?.fileType === 'md' && activeTab === 'annotations' ? 'notes' : activeTab;
+
   return (
-    <aside className="w-80 shrink-0 border-l border-slate-200 bg-white flex flex-col h-full select-none">
+    <aside
+      style={{ width: `${width}px` }}
+      className="relative shrink-0 border-l border-slate-200 bg-white flex flex-col h-full select-none"
+    >
+      {/* Left-edge Resize Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整右侧栏宽度"
+        aria-valuenow={width}
+        tabIndex={0}
+        title="左右拖拽调整宽度，双击恢复默认宽度"
+        onPointerDown={onResizePointerDown}
+        onDoubleClick={onResizeDoubleClick}
+        onKeyDown={onResizeKeyDown}
+        className="absolute inset-y-0 -left-[2px] w-[8px] z-20 cursor-col-resize group focus:outline-none"
+      >
+        <div
+          className={`w-[2px] h-full ml-[2px] transition-colors ${
+            isResizing
+              ? 'bg-violet-500'
+              : 'bg-transparent group-hover:bg-violet-400/75 group-focus-visible:bg-violet-500'
+          }`}
+        />
+        <div
+          className={`pointer-events-none absolute top-1/2 -translate-y-1/2 left-[1px] h-9 w-1 rounded-full transition-opacity ${
+            isResizing
+              ? 'opacity-100 bg-violet-500'
+              : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 bg-violet-400'
+          }`}
+        />
+      </div>
+
       {/* Tabs */}
       <div className="h-12 border-b border-slate-200 px-2 flex items-center gap-1 shrink-0">
         {selectedPaper?.fileType !== 'md' && (
           <button
             type="button"
             onClick={() => onChangeTab('annotations')}
-            className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md text-xs font-medium transition ${
-              activeTab === 'annotations'
+            className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md text-xs font-medium transition ${
+              effectiveTab === 'annotations'
                 ? 'bg-violet-50 text-violet-800 border border-violet-200/80'
                 : 'text-slate-600 hover:bg-slate-100'
             }`}
           >
-            <Highlighter className="w-3.5 h-3.5" />
-            批注与备注
+            <Highlighter className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">批注</span>
             {selectedPaper && annotations.length > 0 && (
               <span className="text-[10px] px-1.5 rounded-full bg-violet-100 text-violet-700 tabular-nums">
                 {annotations.length}
@@ -566,19 +630,31 @@ export function RightSidebar({
         <button
           type="button"
           onClick={() => onChangeTab('notes')}
-          className={`flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-md text-xs font-medium transition ${
-            activeTab === 'notes' || selectedPaper?.fileType === 'md'
+          className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md text-xs font-medium transition ${
+            effectiveTab === 'notes'
               ? 'bg-violet-50 text-violet-800 border border-violet-200/80'
               : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
-          <FileText className="w-3.5 h-3.5" />
-          整篇笔记
+          <FileText className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">整篇笔记</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeTab('ai')}
+          className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-md text-xs font-medium transition ${
+            effectiveTab === 'ai'
+              ? 'bg-violet-50 text-violet-800 border border-violet-200/80'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Bot className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">AI 分析</span>
         </button>
       </div>
 
       {/* Paper Authors & Affiliations Card */}
-      {selectedPaper && (
+      {selectedPaper && effectiveTab !== 'ai' && (
         <div className="border-b border-slate-200 bg-slate-50/70 shrink-0">
           <div className="px-3 py-2 flex items-center justify-between gap-1.5">
             <button
@@ -744,7 +820,7 @@ export function RightSidebar({
       )}
 
       {/* Filter Bar for Annotations Tab */}
-      {selectedPaper && selectedPaper.fileType !== 'md' && activeTab === 'annotations' && (
+      {selectedPaper && effectiveTab === 'annotations' && (
         <div className="px-3 py-2 border-b border-slate-100 space-y-2 shrink-0 bg-slate-50/50">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -806,8 +882,8 @@ export function RightSidebar({
 
       {/* Body */}
       <div
-        className={`flex-1 ${
-          selectedPaper && (activeTab === 'notes' || selectedPaper.fileType === 'md')
+        className={`flex-1 flex flex-col min-h-0 ${
+          selectedPaper && (effectiveTab === 'notes' || effectiveTab === 'ai')
             ? 'overflow-hidden'
             : 'overflow-y-auto p-3'
         }`}
@@ -815,44 +891,64 @@ export function RightSidebar({
         {!selectedPaper ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-4 text-slate-400">
             <BookOpen className="w-8 h-8 mb-2 opacity-60" />
-            <p className="text-xs leading-relaxed">在左侧选择或导入一篇论文后，此处将显示该论文的批注与 Markdown 总结笔记。</p>
+            <p className="text-xs leading-relaxed">在左侧选择或导入一篇论文后，此处将显示批注、Markdown 笔记与 AI 论文分析。</p>
           </div>
-        ) : activeTab === 'annotations' && selectedPaper.fileType !== 'md' ? (
-          filteredAnnotations.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center space-y-2 mt-2">
-              <MessageSquare className="w-6 h-6 mx-auto text-violet-500/80" />
-              <div className="text-xs font-medium text-slate-700">
-                {annotations.length === 0 ? '暂无批注记录' : '没有符合当前筛选条件的批注'}
-              </div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                在中间 PDF 页面划选文字即可弹出多色高亮条；切换到「框选」或按住 <code className="text-violet-700">Alt + 拖拽</code> 可框选公式与图表并自动截图。
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              {filteredAnnotations.map((ann) => (
-                <AnnotationCard
-                  key={ann.id}
-                  annotation={ann}
-                  isSelected={ann.id === selectedAnnotationId}
-                  revealRequest={cardRevealRequest}
-                  onJump={onJumpToAnnotation}
-                  onUpdate={onUpdateAnnotation}
-                  onDelete={onDeleteAnnotation}
-                  onCopyText={onCopyText}
-                />
-              ))}
-            </div>
-          )
         ) : (
-          <PaperNoteEditor
-            paperId={selectedPaper.id}
-            note={note}
-            isPdf={selectedPaper.fileType !== 'md'}
-            currentPdfPage={currentPdfPage}
-            onJumpToPage={onJumpToPage}
-            onSaveNote={onSaveNote}
-          />
+          <>
+            {effectiveTab === 'annotations' && (
+              filteredAnnotations.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 p-5 text-center space-y-2 mt-2">
+                  <MessageSquare className="w-6 h-6 mx-auto text-violet-500/80" />
+                  <div className="text-xs font-medium text-slate-700">
+                    {annotations.length === 0 ? '暂无批注记录' : '没有符合当前筛选条件的批注'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    在中间 PDF 页面划选文字即可弹出多色高亮条；切换到「框选」或按住 <code className="text-violet-700">Alt + 拖拽</code> 可框选公式与图表并自动截图。
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {filteredAnnotations.map((ann) => (
+                    <AnnotationCard
+                      key={ann.id}
+                      annotation={ann}
+                      isSelected={ann.id === selectedAnnotationId}
+                      revealRequest={cardRevealRequest}
+                      onJump={onJumpToAnnotation}
+                      onUpdate={onUpdateAnnotation}
+                      onDelete={onDeleteAnnotation}
+                      onCopyText={onCopyText}
+                    />
+                  ))}
+                </div>
+              )
+            )}
+
+            {effectiveTab === 'notes' && (
+              <PaperNoteEditor
+                paperId={selectedPaper.id}
+                note={note}
+                isPdf={selectedPaper.fileType !== 'md'}
+                currentPdfPage={currentPdfPage}
+                onJumpToPage={onJumpToPage}
+                onSaveNote={onSaveNote}
+              />
+            )}
+
+            <div className={effectiveTab === 'ai' ? 'flex-1 min-h-0 flex flex-col' : 'hidden'}>
+              <AiAnalysisPanel
+                paper={selectedPaper}
+                llmSettings={llmSettings}
+                onSetActiveLlmProfile={onSetActiveLlmProfile}
+                onOpenLlmSettings={onOpenLlmSettings}
+                onJumpToPage={onJumpToPage}
+                onAppendToNote={onAppendAiToNote}
+                onCopyText={onCopyText}
+                onSuccessToast={onSuccessToast}
+                onErrorToast={onErrorToast}
+              />
+            </div>
+          </>
         )}
       </div>
     </aside>

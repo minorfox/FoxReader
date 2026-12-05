@@ -1,0 +1,84 @@
+const VERSIONED_PATH_RE = /\/v\d+(?:alpha|beta\d*)?$/i;
+
+function parseValidatedBaseUrl(rawBaseUrl: string): { base: string; hashPinned: boolean } {
+  const trimmed = rawBaseUrl.trim();
+  if (!trimmed) {
+    throw new Error('API Base URL 格式无效，需以 http:// 或 https:// 开头');
+  }
+  const hashPinned = trimmed.endsWith('#');
+  const bare = (hashPinned ? trimmed.slice(0, -1) : trimmed).trim().replace(/\/+$/, '');
+  let parsed: URL;
+  try {
+    parsed = new URL(bare);
+  } catch {
+    throw new Error('API Base URL 格式无效，需以 http:// 或 https:// 开头');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('API Base URL 格式无效，需以 http:// 或 https:// 开头');
+  }
+  return { base: bare, hashPinned };
+}
+
+/**
+ * Resolves an OpenAI-compatible Chat Completions endpoint from a user-entered Base URL.
+ * Supports root domains, /v1, /api/v3, /api/paas/v4, full /chat/completions URLs, and trailing `#` pinning.
+ */
+export function buildChatCompletionsUrl(rawBaseUrl: string): string {
+  const { base, hashPinned } = parseValidatedBaseUrl(rawBaseUrl);
+  if (/\/chat\/completions$/i.test(base)) {
+    return base;
+  }
+  if (hashPinned) {
+    return `${base}/chat/completions`;
+  }
+  const parsed = new URL(base);
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  if (VERSIONED_PATH_RE.test(cleanPath)) {
+    return `${base}/chat/completions`;
+  }
+  return `${base}/v1/chat/completions`;
+}
+
+/**
+ * Resolves an OpenAI-compatible `/models` endpoint matching `buildChatCompletionsUrl`.
+ */
+export function buildModelsUrl(rawBaseUrl: string): string {
+  const chatUrl = buildChatCompletionsUrl(rawBaseUrl);
+  return chatUrl.replace(/\/chat\/completions$/i, '/models');
+}
+
+/**
+ * Extracts `<think>...</think>` blocks emitted inside `content` by reasoning models when
+ * explicit `reasoning_content` is not provided separately.
+ */
+export function extractThinkBlocks(
+  content: string,
+  explicitReasoning = '',
+): { contentMd: string; reasoningMd: string } {
+  const cleanExplicit = explicitReasoning.trim();
+  if (cleanExplicit.length > 0) {
+    return {
+      contentMd: content.trim(),
+      reasoningMd: cleanExplicit,
+    };
+  }
+
+  const thinkParts: string[] = [];
+  let stripped = content.replace(/<think>([\s\S]*?)<\/think>/gi, (_full, inner: string) => {
+    const piece = inner.trim();
+    if (piece) thinkParts.push(piece);
+    return '';
+  });
+
+  const unclosedMatch = /^([\s\S]*?)<think>([\s\S]*)$/i.exec(stripped);
+  if (unclosedMatch) {
+    const piece = unclosedMatch[2].trim();
+    if (piece) thinkParts.push(piece);
+    stripped = unclosedMatch[1];
+  }
+
+  return {
+    contentMd: stripped.trim(),
+    reasoningMd: thinkParts.join('\n\n').trim(),
+  };
+}

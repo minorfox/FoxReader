@@ -1,12 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
-import os from 'node:os';
 import path from 'node:path';
 import type {
   ConnectorStatusInfo,
   ImportPdfItemResult,
-  UpdatePaperMetadataInput,
 } from '../shared/types.js';
 import type { FoxReaderDatabase } from './database.js';
 
@@ -111,16 +109,68 @@ function parseMetaHeader(rawHeader: string | string[] | undefined): ConnectorImp
 }
 
 class PayloadTooLargeError extends Error {}
+class InvalidPdfMagicError extends Error {}
+
+const PDF_MAGIC_BUF = Buffer.from('%PDF-');
 
 async function streamPdfRequestToTempFile(
   req: http.IncomingMessage,
   tempPath: string,
-): Promise<{ totalBytes: number; headBytes: Buffer }> {
-  await fs.promises.mkdir(path.dirname(tempPath), { recursive: true });
-  const fh = await fs.promises.open(tempPath, 'w');
+): Promise<{ totalBytes: number; sha256: string }> {
+  const hash = crypto.createHash('sha256');
+  const state: { ws: fs.WriteStream | null; streamError: Error | null } = {
+    ws: null,
+    streamError: null,
+  };
   let totalBytes = 0;
-  const headChunks: Buffer[] = [];
+  const pendingHeadChunks: Buffer[] = [];
   let headLen = 0;
+  let magicVerified = false;
+
+  const ensureStream = async (): Promise<fs.WriteStream> => {
+    if (state.ws) return state.ws;
+    await fs.promises.mkdir(path.dirname(tempPath), { recursive: true });
+    const created = fs.createWriteStream(tempPath, { highWaterMark: 256 * 1024 });
+    created.on('error', (err) => {
+      state.streamError = err;
+    });
+    state.ws = created;
+    return created;
+  };
+
+  const writeChunk = async (buf: Buffer): Promise<void> => {
+    const stream = await ensureStream();
+    if (state.streamError) throw state.streamError;
+    if (!stream.write(buf)) {
+      await new Promise<void>((resolve, reject) => {
+        const onDrain = () => {
+          stream.off('error', onErr);
+          resolve();
+        };
+        const onErr = (err: Error) => {
+          stream.off('drain', onDrain);
+          reject(err);
+        };
+        stream.once('drain', onDrain);
+        stream.once('error', onErr);
+      });
+    }
+  };
+
+  const closeWriteStreamOnAbort = async (): Promise<void> => {
+    const stream = state.ws;
+    if (!stream) return;
+    state.ws = null;
+    if (stream.closed) return;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 500);
+      stream.once('close', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      stream.destroy();
+    });
+  };
 
   try {
     for await (const chunk of req) {
@@ -130,20 +180,51 @@ async function streamPdfRequestToTempFile(
       if (totalBytes > MAX_PDF_UPLOAD_BYTES) {
         throw new PayloadTooLargeError('PDF upload exceeds 200 MB limit.');
       }
-      if (headLen < 1024) {
-        const take = buf.subarray(0, Math.min(buf.length, 1024 - headLen));
-        headChunks.push(take);
-        headLen += take.length;
+
+      if (!magicVerified) {
+        pendingHeadChunks.push(buf);
+        headLen += buf.length;
+        const combined = Buffer.concat(pendingHeadChunks, headLen);
+        const inspect = combined.subarray(0, Math.min(combined.length, 1024));
+        if (inspect.includes(PDF_MAGIC_BUF)) {
+          magicVerified = true;
+          pendingHeadChunks.length = 0;
+          hash.update(combined);
+          await writeChunk(combined);
+        } else if (headLen >= 1024) {
+          throw new InvalidPdfMagicError('抓取到的内容不是有效的 PDF 文件（可能被登录页或反爬拦截）。');
+        }
+        continue;
       }
-      await fh.write(buf, 0, buf.length);
+
+      hash.update(buf);
+      await writeChunk(buf);
     }
-  } finally {
-    await fh.close();
+
+    if (totalBytes === 0 || !magicVerified) {
+      throw new InvalidPdfMagicError('抓取到的内容不是有效的 PDF 文件（可能被登录页或反爬拦截）。');
+    }
+
+    const stream = state.ws;
+    if (stream) {
+      await new Promise<void>((resolve, reject) => {
+        if (state.streamError) {
+          reject(state.streamError);
+          return;
+        }
+        stream.once('error', reject);
+        stream.once('close', () => resolve());
+        stream.end();
+      });
+    }
+  } catch (err) {
+    await closeWriteStreamOnAbort();
+    throw err;
   }
 
   return {
     totalBytes,
-    headBytes: Buffer.concat(headChunks, headLen),
+    sha256: hash.digest('hex'),
   };
 }
 
@@ -329,43 +410,38 @@ export class ConnectorHttpServer {
     if (req.method === 'POST' && pathname === '/api/import') {
       const meta = parseMetaHeader(req.headers['x-foxreader-meta']);
       const safeFileName = sanitizePdfFileName(meta.fileName);
-      const tempDir = path.join(os.tmpdir(), 'foxreader-connector');
-      const tempPath = path.join(tempDir, `${crypto.randomUUID()}-${safeFileName}`);
+      const dataDir = this.deps.getDataDir();
+      const tempDir = path.join(dataDir, 'pdfs');
+      const tempPath = path.join(tempDir, `.connector-tmp-${crypto.randomUUID()}.pdf`);
+      const startedAt = Date.now();
 
       try {
-        const { totalBytes, headBytes } = await streamPdfRequestToTempFile(req, tempPath);
-        if (totalBytes === 0 || !headBytes.includes(Buffer.from('%PDF-'))) {
-          this.sendJson(
-            res,
-            400,
-            {
-              ok: false,
-              error: '抓取到的内容不是有效的 PDF 文件（可能被登录页或反爬拦截）。',
-            },
-            allowedOrigin,
-          );
-          return;
-        }
+        const { totalBytes, sha256 } = await streamPdfRequestToTempFile(req, tempPath);
+        const receiveMs = Date.now() - startedAt;
 
+        const saveStart = Date.now();
         const db = this.deps.getDatabase();
-        const result = await db.importPdfFile(tempPath, meta.folderId ?? null, this.deps.getDataDir());
-
-        if (result.status === 'imported' && result.paper) {
-          const patch: UpdatePaperMetadataInput = {};
-          if (meta.title) patch.title = meta.title;
-          if (meta.authors) patch.authors = meta.authors;
-          if (meta.affiliations) patch.affiliations = meta.affiliations;
-          if (meta.year) patch.year = meta.year;
-          if (meta.doi) patch.doi = meta.doi;
-          if (meta.arxivId) patch.arxivId = meta.arxivId;
-          if (meta.venue) patch.venue = meta.venue;
-
-          if (Object.keys(patch).length > 0) {
-            result.paper = db.updatePaperMetadata(result.paper.id, patch);
-          }
-        }
+        const result = await db.importPreparedPdfFile({
+          tempPath,
+          sha256,
+          fileSize: totalBytes,
+          fileName: safeFileName,
+          folderId: meta.folderId ?? null,
+          dataDir,
+          metadata: {
+            title: meta.title,
+            authors: meta.authors,
+            affiliations: meta.affiliations,
+            year: meta.year,
+            doi: meta.doi,
+            arxivId: meta.arxivId,
+            venue: meta.venue,
+          },
+        });
+        const saveMs = Date.now() - saveStart;
 
         if (result.status === 'error') {
+          await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
           this.sendJson(
             res,
             400,
@@ -375,6 +451,7 @@ export class ConnectorHttpServer {
           return;
         }
 
+        await fs.promises.rm(tempPath, { force: true }).catch(() => undefined);
         this.deps.onPaperImported?.(result);
         this.sendJson(
           res,
@@ -383,6 +460,11 @@ export class ConnectorHttpServer {
             ok: true,
             status: result.status,
             repaired: Boolean(result.repaired),
+            metrics: {
+              bytes: totalBytes,
+              receiveMs,
+              saveMs,
+            },
             paper: result.paper
               ? {
                   id: result.paper.id,
@@ -394,6 +476,10 @@ export class ConnectorHttpServer {
           allowedOrigin,
         );
       } catch (err) {
+        if (err instanceof InvalidPdfMagicError) {
+          this.sendJson(res, 400, { ok: false, error: err.message }, allowedOrigin);
+          return;
+        }
         if (err instanceof PayloadTooLargeError) {
           this.sendJson(res, 413, { ok: false, error: 'PDF 文件超过 200 MB 限制。' }, allowedOrigin);
           return;

@@ -11,14 +11,18 @@ import {
   Menu,
   type MenuItemConstructorOptions,
   protocol,
+  safeStorage,
   shell,
 } from 'electron';
 import { exportBibtexCollection } from '../shared/bibtex.js';
 import { ConnectorHttpServer } from './connectorServer.js';
 import { DataDirLock } from './dataLock.js';
 import { FoxReaderDatabase } from './database.js';
+import { LlmClientManager } from './llmClient.js';
+import { buildPaperSystemPrompt, extractThinkBlocks } from './llmCore.js';
 import { checkLatestGithubRelease, fetchOpenAlexMetadata, translateSelectionText } from './onlineMetadata.js';
-import { SettingsManager } from './settings.js';
+import { extractOpenFilePaths } from './openFileArgs.js';
+import { SettingsManager, type SecretCodec } from './settings.js';
 import { AppUpdaterManager } from './updater.js';
 import type {
   AppMenuAction,
@@ -26,7 +30,11 @@ import type {
   DataDirLockInfo,
   DownloadUpdateInput,
   EnrichPaperOnlineInput,
+  LlmChatTurn,
+  LlmStreamEvent,
   PaperListQuery,
+  SaveLlmProfileInput,
+  StartPaperAiStreamInput,
   UpdateAnnotationInput,
   UpdatePaperMetadataInput,
 } from '../shared/types.js';
@@ -52,7 +60,64 @@ let database: FoxReaderDatabase;
 let connectorServer: ConnectorHttpServer | null = null;
 const dataDirLock = new DataDirLock();
 const appUpdater = new AppUpdaterManager();
+const llmClient = new LlmClientManager();
 let currentLockWarning: DataDirLockInfo | null = null;
+
+function createElectronSecretCodec(): SecretCodec {
+  return {
+    encrypt: (plain: string) => {
+      if (!plain) return '';
+      if (safeStorage.isEncryptionAvailable()) {
+        return `enc:${safeStorage.encryptString(plain).toString('base64')}`;
+      }
+      return `plain:${Buffer.from(plain, 'utf-8').toString('base64')}`;
+    },
+    decrypt: (stored: string) => {
+      if (!stored) return '';
+      if (stored.startsWith('enc:')) {
+        if (!safeStorage.isEncryptionAvailable()) return '';
+        return safeStorage.decryptString(Buffer.from(stored.slice('enc:'.length), 'base64'));
+      }
+      if (stored.startsWith('plain:')) {
+        return Buffer.from(stored.slice('plain:'.length), 'base64').toString('utf-8');
+      }
+      return stored;
+    },
+  };
+}
+const pendingOpenFiles: string[] = [];
+let rendererReadyForOpenFiles = false;
+
+function queueOrDispatchOpenFiles(filePaths: string[]): void {
+  if (filePaths.length === 0) return;
+
+  if (rendererReadyForOpenFiles && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('app:openFilesRequested', filePaths);
+    return;
+  }
+
+  for (const fp of filePaths) {
+    const key = process.platform === 'win32' ? fp.toLowerCase() : fp;
+    const exists = pendingOpenFiles.some(
+      (existing) => (process.platform === 'win32' ? existing.toLowerCase() : existing) === key,
+    );
+    if (!exists) {
+      pendingOpenFiles.push(fp);
+    }
+  }
+}
+
+function focusMainWindow(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) {
+      mainWindow.restore();
+    }
+    mainWindow.show();
+    mainWindow.focus();
+  } else if (app.isReady() && database) {
+    mainWindow = createMainWindow();
+  }
+}
 
 function getAppIconPath(): string | undefined {
   const candidate = app.isPackaged
@@ -124,6 +189,13 @@ function createMainWindow(): BrowserWindow {
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
+      rendererReadyForOpenFiles = false;
+    }
+  });
+
+  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      rendererReadyForOpenFiles = false;
     }
   });
 
@@ -452,6 +524,16 @@ function registerIpcHandlers(): void {
     Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()),
   );
 
+  ipcMain.handle('app:consumePendingOpenFiles', () => {
+    rendererReadyForOpenFiles = true;
+    if (pendingOpenFiles.length === 0) {
+      return [];
+    }
+    const batch = [...pendingOpenFiles];
+    pendingOpenFiles.length = 0;
+    return batch;
+  });
+
   ipcMain.handle('app:toggleFullscreen', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return false;
     const next = !mainWindow.isFullScreen();
@@ -480,9 +562,35 @@ function registerIpcHandlers(): void {
     }),
   );
 
+  const ALLOWED_EXTERNAL_HOSTS = new Set([
+    'open.bigmodel.cn',
+    'cloud.siliconflow.cn',
+    'platform.deepseek.com',
+    'bailian.console.aliyun.com',
+    'platform.moonshot.cn',
+    'platform.openai.com',
+    'ollama.com',
+    'chat.deepseek.com',
+    'kimi.moonshot.cn',
+    'www.doubao.com',
+    'chatgpt.com',
+  ]);
+
   ipcMain.handle('app:openExternal', async (_event, url: string) => {
-    if (typeof url !== 'string' || !url.startsWith('https://github.com/minorfox/FoxReader')) {
-      throw new Error('Blocked external URL outside allowed repository origin.');
+    if (typeof url !== 'string') {
+      throw new Error('Blocked external URL outside allowed origins.');
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error('Blocked external URL outside allowed origins.');
+    }
+    const isRepoUrl = url.startsWith('https://github.com/minorfox/FoxReader');
+    const isAllowedHost =
+      parsed.protocol === 'https:' && ALLOWED_EXTERNAL_HOSTS.has(parsed.hostname.toLowerCase());
+    if (!isRepoUrl && !isAllowedHost) {
+      throw new Error('Blocked external URL outside allowed origins.');
     }
     await shell.openExternal(url);
   });
@@ -655,6 +763,214 @@ function registerIpcHandlers(): void {
   ipcMain.handle('notes:save', (_event, paperId: string, contentMd: string) =>
     database.savePaperNote(paperId, contentMd),
   );
+
+  ipcMain.handle('llm:saveProfile', (_event, input: SaveLlmProfileInput) =>
+    settingsManager.saveLlmProfile(input),
+  );
+
+  ipcMain.handle('llm:deleteProfile', (_event, profileId: string) =>
+    settingsManager.deleteLlmProfile(profileId),
+  );
+
+  ipcMain.handle('llm:setActiveProfile', (_event, profileId: string) =>
+    settingsManager.setActiveLlmProfile(profileId),
+  );
+
+  ipcMain.handle(
+    'llm:testProfile',
+    (_event, input: { profileId?: string; baseUrl: string; model: string; apiKey?: string }) => {
+      let resolvedKey = (input.apiKey ?? '').trim();
+      if (!resolvedKey && input.profileId) {
+        resolvedKey = settingsManager.getResolvedLlmCredentials(input.profileId)?.apiKey ?? '';
+      }
+      return llmClient.testProfile({
+        baseUrl: input.baseUrl,
+        apiKey: resolvedKey,
+        model: input.model,
+      });
+    },
+  );
+
+  ipcMain.handle(
+    'llm:fetchModels',
+    (_event, input: { profileId?: string; baseUrl: string; apiKey?: string }) => {
+      let resolvedKey = (input.apiKey ?? '').trim();
+      if (!resolvedKey && input.profileId) {
+        resolvedKey = settingsManager.getResolvedLlmCredentials(input.profileId)?.apiKey ?? '';
+      }
+      return llmClient.fetchModels({
+        baseUrl: input.baseUrl,
+        apiKey: resolvedKey,
+      });
+    },
+  );
+
+  ipcMain.handle('ai:listMessages', (_event, paperId: string) =>
+    database.listPaperAiMessages(paperId),
+  );
+
+  ipcMain.handle('ai:deleteMessage', (_event, messageId: string) => {
+    database.deletePaperAiMessage(messageId);
+  });
+
+  ipcMain.handle('ai:clearMessages', (_event, paperId: string) => {
+    database.clearPaperAiMessages(paperId);
+  });
+
+  ipcMain.handle('ai:cancelStream', (_event, requestId: string) => {
+    llmClient.cancelStream(requestId);
+  });
+
+  ipcMain.handle('ai:startStream', async (_event, input: StartPaperAiStreamInput) => {
+    const creds = settingsManager.getResolvedLlmCredentials(input.profileId);
+    if (!creds) {
+      return { ok: false, error: '请先在「设置 → AI 大模型 API 源配置」中添加并启用一个模型。' };
+    }
+
+    const paper = database.getPaperById(input.paperId);
+    if (!paper) {
+      return { ok: false, error: '未找到对应的论文记录。' };
+    }
+
+    const userPrompt = input.userPrompt.trim();
+    if (!userPrompt) {
+      return { ok: false, error: '分析提问内容不能为空。' };
+    }
+
+    const emitStream = (payload: LlmStreamEvent) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('app:llmStreamEvent', payload);
+      }
+    };
+
+    const userMessage = database.appendPaperAiMessage({
+      paperId: paper.id,
+      role: 'user',
+      contentMd: userPrompt,
+      promptPreset: input.promptPreset ?? '',
+    });
+
+    const isPdf = paper.fileType === 'pdf';
+    const recentHistory = (input.history ?? []).slice(-10).map((turn) => ({
+      role: turn.role,
+      content: turn.content,
+    }));
+
+    const messages: LlmChatTurn[] = [
+      {
+        role: 'system',
+        content: `${buildPaperSystemPrompt(isPdf)}\n\n=== 当前论文原文与元数据 ===\n${input.paperContext}`,
+      },
+      ...recentHistory,
+      { role: 'user', content: userPrompt },
+    ];
+
+    void (async () => {
+      let accContent = '';
+      let accReasoning = '';
+      let pendingContent = '';
+      let pendingReasoning = '';
+      let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const flushDeltas = () => {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        if (!pendingContent && !pendingReasoning) return;
+        emitStream({
+          requestId: input.requestId,
+          paperId: paper.id,
+          type: 'delta',
+          ...(pendingContent ? { contentDelta: pendingContent } : {}),
+          ...(pendingReasoning ? { reasoningDelta: pendingReasoning } : {}),
+        });
+        pendingContent = '';
+        pendingReasoning = '';
+      };
+
+      try {
+        const res = await llmClient.runStream({
+          requestId: input.requestId,
+          baseUrl: creds.profile.baseUrl,
+          apiKey: creds.apiKey,
+          model: creds.profile.model,
+          temperature: creds.profile.temperature,
+          messages,
+          onDelta: ({ contentDelta, reasoningDelta }) => {
+            if (contentDelta) {
+              accContent += contentDelta;
+              pendingContent += contentDelta;
+            }
+            if (reasoningDelta) {
+              accReasoning += reasoningDelta;
+              pendingReasoning += reasoningDelta;
+            }
+            if (!flushTimer) {
+              flushTimer = setTimeout(flushDeltas, 40);
+            }
+          },
+        });
+
+        flushDeltas();
+
+        if (res.aborted) {
+          const parsed = extractThinkBlocks(accContent, accReasoning);
+          const hasAnyContent = parsed.contentMd.length > 0 || parsed.reasoningMd.length > 0;
+          const assistantMessage = hasAnyContent
+            ? database.appendPaperAiMessage({
+                paperId: paper.id,
+                role: 'assistant',
+                contentMd: parsed.contentMd
+                  ? `${parsed.contentMd}\n\n*[已手动停止生成]*`
+                  : '*[已手动停止生成]*',
+                reasoningMd: parsed.reasoningMd,
+                modelLabel: `${creds.profile.name} · ${creds.profile.model}`,
+                promptPreset: input.promptPreset ?? '',
+              })
+            : undefined;
+          emitStream({
+            requestId: input.requestId,
+            paperId: paper.id,
+            type: 'aborted',
+            userMessage,
+            ...(assistantMessage ? { assistantMessage } : {}),
+          });
+          return;
+        }
+
+        const parsed = extractThinkBlocks(res.content || accContent, res.reasoning || accReasoning);
+        const finalContent = parsed.contentMd || '*(模型未返回有效文本内容)*';
+        const assistantMessage = database.appendPaperAiMessage({
+          paperId: paper.id,
+          role: 'assistant',
+          contentMd: finalContent,
+          reasoningMd: parsed.reasoningMd,
+          modelLabel: `${creds.profile.name} · ${res.model || creds.profile.model}`,
+          promptPreset: input.promptPreset ?? '',
+        });
+        emitStream({
+          requestId: input.requestId,
+          paperId: paper.id,
+          type: 'done',
+          userMessage,
+          assistantMessage,
+        });
+      } catch (err) {
+        flushDeltas();
+        const message = err instanceof Error ? err.message : String(err);
+        emitStream({
+          requestId: input.requestId,
+          paperId: paper.id,
+          type: 'error',
+          error: message,
+          userMessage,
+        });
+      }
+    })();
+
+    return { ok: true };
+  });
 }
 
 function sendMenuAction(action: AppMenuAction): void {
@@ -805,26 +1121,48 @@ function setupApplicationMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+// macOS Finder double-click / "Open With" handler (can fire before app.whenReady)
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  const matched = extractOpenFilePaths([process.execPath, filePath], {
+    isPackaged: true,
+    workingDirectory: process.cwd(),
+  });
+  if (matched.length > 0) {
+    queueOrDispatchOpenFiles(matched);
+    if (app.isReady()) {
+      focusMainWindow();
+    }
+  }
+});
+
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore();
-      }
-      mainWindow.show();
-      mainWindow.focus();
-    } else if (app.isReady() && database) {
-      mainWindow = createMainWindow();
+  app.on('second-instance', (_event, commandLine, workingDirectory) => {
+    const matched = extractOpenFilePaths(commandLine, {
+      isPackaged: app.isPackaged,
+      workingDirectory,
+    });
+    if (matched.length > 0) {
+      queueOrDispatchOpenFiles(matched);
     }
+    focusMainWindow();
   });
 
   app.whenReady().then(() => {
+    const initialOpenFiles = extractOpenFilePaths(process.argv, {
+      isPackaged: app.isPackaged,
+      workingDirectory: process.cwd(),
+    });
+    if (initialOpenFiles.length > 0) {
+      queueOrDispatchOpenFiles(initialOpenFiles);
+    }
+
     try {
-      settingsManager = new SettingsManager(app.getPath('userData'));
+      settingsManager = new SettingsManager(app.getPath('userData'), createElectronSecretCodec());
       const dataDir = settingsManager.getDataDir();
       currentLockWarning = dataDirLock.acquire(dataDir);
       database = new FoxReaderDatabase(dataDir);
@@ -877,6 +1215,7 @@ if (!gotSingleInstanceLock) {
 }
 
 app.on('will-quit', () => {
+  llmClient.cancelAllStreams();
   void connectorServer?.stop();
   dataDirLock.release();
   database?.close();

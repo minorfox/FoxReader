@@ -8,10 +8,12 @@ import type {
   ImportPdfItemResult,
   LibraryOverview,
   LibraryView,
+  LlmSettingsState,
   NormalizedRect,
   Paper,
   PaperNote,
   PaperStatus,
+  SaveLlmProfileInput,
   Tag,
   UpdateAnnotationInput,
   UpdatePaperMetadataInput,
@@ -21,7 +23,7 @@ import { extractPdfMetadata } from './lib/pdf';
 import { LeftSidebar } from './components/LeftSidebar';
 import { MarkdownReader } from './components/MarkdownReader';
 import { PdfReader } from './components/PdfReader';
-import { RightSidebar } from './components/RightSidebar';
+import { RightSidebar, type RightSidebarTab } from './components/RightSidebar';
 import {
   ConfirmModal,
   LockWarningModal,
@@ -30,6 +32,50 @@ import {
   ToastContainer,
   type ToastMessage,
 } from './components/Modals';
+
+const RIGHT_SIDEBAR_STORAGE_KEY = 'foxreader:right-sidebar-width';
+const RIGHT_SIDEBAR_DEFAULT_WIDTH = 360;
+const RIGHT_SIDEBAR_MIN_WIDTH = 300;
+const RIGHT_SIDEBAR_HARD_MAX_WIDTH = 960;
+const LEFT_SIDEBAR_WIDTH = 320;
+const CENTER_MIN_WIDTH = 360;
+
+function clampRightSidebarWidth(
+  width: number,
+  viewportWidth: number,
+  isLeftCollapsed: boolean,
+): number {
+  const maxWidth = Math.max(
+    RIGHT_SIDEBAR_MIN_WIDTH,
+    Math.min(
+      RIGHT_SIDEBAR_HARD_MAX_WIDTH,
+      viewportWidth - (isLeftCollapsed ? 0 : LEFT_SIDEBAR_WIDTH) - CENTER_MIN_WIDTH,
+    ),
+  );
+  return Math.round(Math.min(maxWidth, Math.max(RIGHT_SIDEBAR_MIN_WIDTH, width)));
+}
+
+function readSavedRightSidebarWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(RIGHT_SIDEBAR_STORAGE_KEY);
+    if (!raw) return RIGHT_SIDEBAR_DEFAULT_WIDTH;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return RIGHT_SIDEBAR_DEFAULT_WIDTH;
+    return Math.round(
+      Math.min(RIGHT_SIDEBAR_HARD_MAX_WIDTH, Math.max(RIGHT_SIDEBAR_MIN_WIDTH, parsed)),
+    );
+  } catch {
+    return RIGHT_SIDEBAR_DEFAULT_WIDTH;
+  }
+}
+
+function saveRightSidebarWidth(width: number): void {
+  try {
+    window.localStorage.setItem(RIGHT_SIDEBAR_STORAGE_KEY, String(Math.round(width)));
+  } catch {
+    // Ignore storage write errors in restricted contexts
+  }
+}
 
 function sortAnnotations(items: Annotation[]): Annotation[] {
   return [...items].sort((a, b) => {
@@ -46,6 +92,10 @@ export function App() {
   const [appVersion, setAppVersion] = useState('0.1.0');
   const [lockWarning, setLockWarning] = useState<DataDirLockInfo | null>(null);
   const [connectorStatus, setConnectorStatus] = useState<ConnectorStatusInfo | null>(null);
+  const [llmSettings, setLlmSettings] = useState<LlmSettingsState>({
+    profiles: [],
+    activeProfileId: null,
+  });
   const [reextractingMeta, setReextractingMeta] = useState(false);
   const [enrichingOnline, setEnrichingOnline] = useState(false);
   const [overview, setOverview] = useState<LibraryOverview>({
@@ -68,12 +118,20 @@ export function App() {
   const [selectedPaperId, setSelectedPaperId] = useState<string | null>(null);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1280,
+  );
+  const [rightSidebarWidth, setRightSidebarWidth] = useState<number>(() =>
+    readSavedRightSidebarWidth(),
+  );
+  const [isResizingRight, setIsResizingRight] = useState(false);
+  const rightResizeCleanupRef = useRef<(() => void) | null>(null);
 
   // M2 & M3 Annotation / Note state
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [paperNote, setPaperNote] = useState<PaperNote | null>(null);
   const [activeColor, setActiveColor] = useState<AnnotationColor>('yellow');
-  const [rightTab, setRightTab] = useState<'annotations' | 'notes'>('annotations');
+  const [rightTab, setRightTab] = useState<RightSidebarTab>('annotations');
   const [selectedAnnotationId, setSelectedAnnotationId] = useState<string | null>(null);
   const [cardRevealRequest, setCardRevealRequest] = useState<{
     id: string;
@@ -91,6 +149,7 @@ export function App() {
   } | null>(null);
   const [confirmDeleteTag, setConfirmDeleteTag] = useState<Tag | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'llm' | null>(null);
   const [settingsAutoCheckNonce, setSettingsAutoCheckNonce] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [windowFileDragOver, setWindowFileDragOver] = useState(false);
@@ -142,6 +201,9 @@ export function App() {
       setAppVersion(s.appVersion || '0.1.0');
       setLockWarning(s.lockWarning ?? null);
       setConnectorStatus(s.connector ?? null);
+      if (s.llm) {
+        setLlmSettings(s.llm);
+      }
     });
     void refreshOverview();
   }, [refreshOverview]);
@@ -160,10 +222,10 @@ export function App() {
   }, [selectedPaper?.title]);
 
   useEffect(() => {
-    if (selectedPaper?.fileType === 'md') {
+    if (selectedPaper?.fileType === 'md' && rightTab === 'annotations') {
       setRightTab('notes');
     }
-  }, [selectedPaper?.id, selectedPaper?.fileType]);
+  }, [selectedPaper?.id, selectedPaper?.fileType, rightTab]);
 
   const handleChangePaperStatus = useCallback(
     async (paperId: string, status: PaperStatus) => {
@@ -252,7 +314,7 @@ export function App() {
   }, [refreshPapers]);
 
   const handleImportResults = useCallback(
-    async (results: ImportPdfItemResult[]) => {
+    async (results: ImportPdfItemResult[], options?: { forceOpenTarget?: boolean }) => {
       if (results.length === 0) return;
 
       let importedCount = 0;
@@ -282,19 +344,49 @@ export function App() {
         drainMetadataQueue();
       }
 
-      await refreshAll();
+      const targetPaper = firstImportedPaper ?? duplicatePaper;
 
-      if (firstImportedPaper) {
-        setSelectedPaperId(firstImportedPaper.id);
-      } else if (duplicatePaper) {
-        if (duplicatePaper.folderId) {
+      if (options?.forceOpenTarget && targetPaper) {
+        // Ensure OS-opened file is never hidden by active search/tag/status/folder filters
+        setActiveTagId(null);
+        setStatusFilter('all');
+        setSearchQuery('');
+        setDebouncedSearch('');
+        if (targetPaper.folderId) {
           setActiveView('folder');
-          setActiveFolderId(duplicatePaper.folderId);
+          setActiveFolderId(targetPaper.folderId);
         } else {
           setActiveView('all');
           setActiveFolderId(null);
         }
-        setSelectedPaperId(duplicatePaper.id);
+        const [nextOverview, nextPapers] = await Promise.all([
+          window.foxreader.getLibraryOverview(),
+          window.foxreader.listPapers({
+            view: targetPaper.folderId ? 'folder' : 'all',
+            folderId: targetPaper.folderId ?? null,
+            tagId: null,
+            status: 'all',
+            search: '',
+          }),
+        ]);
+        setOverview(nextOverview);
+        setPapers(nextPapers);
+        setSelectedPaperId(targetPaper.id);
+      } else {
+        await refreshAll();
+
+        if (firstImportedPaper) {
+          setSelectedPaperId(firstImportedPaper.id);
+        } else if (duplicatePaper) {
+          if (duplicatePaper.folderId) {
+            setActiveView('folder');
+            setActiveFolderId(duplicatePaper.folderId);
+          } else {
+            setActiveView('all');
+            setActiveFolderId(null);
+          }
+          setSelectedPaperId(duplicatePaper.id);
+        }
       }
 
       if (repairedPaper) {
@@ -315,7 +407,7 @@ export function App() {
         pushToast('warning', `${errorCount} 个文件未导入（仅支持有效的 .pdf / .md 文件）`);
       }
     },
-    [pushToast, refreshAll, refreshPapers],
+    [drainMetadataQueue, pushToast, refreshAll],
   );
 
   const handleRelinkPaperFile = useCallback(
@@ -629,18 +721,18 @@ export function App() {
   }, [refreshAll, pushToast]);
 
   const menuHandlersRef = useRef({
-    openSettings: () => setSettingsOpen(true),
+    openSettings: () => handleOpenSettingsDefault(),
     checkUpdates: () => {
-      setSettingsOpen(true);
+      handleOpenSettingsDefault();
       setSettingsAutoCheckNonce((n) => n + 1);
     },
     selectDataDir: () => void handleSelectDataDir(),
     importFiles: () => void handlePickAndImport(activeView === 'folder' ? activeFolderId : null),
   });
   menuHandlersRef.current = {
-    openSettings: () => setSettingsOpen(true),
+    openSettings: () => handleOpenSettingsDefault(),
     checkUpdates: () => {
-      setSettingsOpen(true);
+      handleOpenSettingsDefault();
       setSettingsAutoCheckNonce((n) => n + 1);
     },
     selectDataDir: () => void handleSelectDataDir(),
@@ -653,6 +745,112 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const onResize = () => {
+      setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      rightResizeCleanupRef.current?.();
+    };
+  }, []);
+
+  const effectiveRightSidebarWidth = clampRightSidebarWidth(
+    rightSidebarWidth,
+    viewportWidth,
+    leftCollapsed,
+  );
+
+  const handleStartResizeRight = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      rightResizeCleanupRef.current?.();
+
+      const startX = e.clientX;
+      const startWidth = effectiveRightSidebarWidth;
+      let latestWidth = startWidth;
+
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+      setIsResizingRight(true);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        const next = clampRightSidebarWidth(
+          startWidth + (startX - moveEvent.clientX),
+          window.innerWidth,
+          leftCollapsed,
+        );
+        latestWidth = next;
+        setRightSidebarWidth(next);
+      };
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        window.removeEventListener('blur', finish);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        setIsResizingRight(false);
+        if (rightResizeCleanupRef.current === cleanup) {
+          rightResizeCleanupRef.current = null;
+        }
+      };
+
+      const finish = () => {
+        cleanup();
+        saveRightSidebarWidth(latestWidth);
+      };
+
+      rightResizeCleanupRef.current = cleanup;
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+      window.addEventListener('blur', finish);
+    },
+    [effectiveRightSidebarWidth, leftCollapsed],
+  );
+
+  const handleResetRightSidebarWidth = useCallback(() => {
+    setRightSidebarWidth(RIGHT_SIDEBAR_DEFAULT_WIDTH);
+    saveRightSidebarWidth(RIGHT_SIDEBAR_DEFAULT_WIDTH);
+  }, []);
+
+  const handleResizeRightByKey = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      let next: number | null = null;
+      if (e.key === 'ArrowLeft') {
+        next = clampRightSidebarWidth(
+          effectiveRightSidebarWidth + 24,
+          viewportWidth,
+          leftCollapsed,
+        );
+      } else if (e.key === 'ArrowRight') {
+        next = clampRightSidebarWidth(
+          effectiveRightSidebarWidth - 24,
+          viewportWidth,
+          leftCollapsed,
+        );
+      } else if (e.key === 'Home') {
+        next = clampRightSidebarWidth(
+          RIGHT_SIDEBAR_DEFAULT_WIDTH,
+          viewportWidth,
+          leftCollapsed,
+        );
+      }
+      if (next !== null) {
+        e.preventDefault();
+        setRightSidebarWidth(next);
+        saveRightSidebarWidth(next);
+      }
+    },
+    [effectiveRightSidebarWidth, viewportWidth, leftCollapsed],
+  );
+
+  useEffect(() => {
     return window.foxreader.onMenuAction((action) => {
       if (action === 'open-settings') menuHandlersRef.current.openSettings();
       else if (action === 'check-updates') menuHandlersRef.current.checkUpdates();
@@ -663,6 +861,25 @@ export function App() {
 
   const selectedPaperIdRef = useRef<string | null>(null);
   selectedPaperIdRef.current = selectedPaperId;
+
+  const openExternalPathsRef = useRef<(paths: string[]) => Promise<void>>(async () => undefined);
+  openExternalPathsRef.current = async (filePaths: string[]) => {
+    if (filePaths.length === 0) return;
+    const results = await window.foxreader.importPaths(filePaths, null);
+    await handleImportResults(results, { forceOpenTarget: true });
+  };
+
+  useEffect(() => {
+    const unsubscribe = window.foxreader.onOpenFilesRequested((filePaths) => {
+      void openExternalPathsRef.current(filePaths);
+    });
+    void window.foxreader.consumePendingOpenFiles().then((pending) => {
+      if (pending.length > 0) {
+        void openExternalPathsRef.current(pending);
+      }
+    });
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     return window.foxreader.onExternalPaperImported((result) => {
@@ -809,6 +1026,59 @@ export function App() {
     [selectedPaperId, debouncedSearch, refreshPapers],
   );
 
+  const handleAppendAiToNote = useCallback(
+    async (paperId: string, markdownToAppend: string) => {
+      const existing =
+        paperId === selectedPaperId && paperNote
+          ? paperNote
+          : await window.foxreader.getPaperNote(paperId);
+      const base = existing.contentMd.trimEnd();
+      const combined = base ? `${base}\n\n${markdownToAppend}` : markdownToAppend;
+      const saved = await window.foxreader.savePaperNote(paperId, combined);
+      if (paperId === selectedPaperId) {
+        setPaperNote(saved);
+      }
+      if (debouncedSearch.trim().length > 0) {
+        await refreshPapers();
+      }
+      pushToast('success', '已追加到「整篇笔记」');
+    },
+    [selectedPaperId, paperNote, debouncedSearch, refreshPapers, pushToast],
+  );
+
+  const handleSaveLlmProfile = useCallback(
+    async (input: SaveLlmProfileInput) => {
+      const next = await window.foxreader.saveLlmProfile(input);
+      setLlmSettings(next);
+      pushToast('success', `已保存并启用 API 源：${input.name}`);
+    },
+    [pushToast],
+  );
+
+  const handleDeleteLlmProfile = useCallback(
+    async (profileId: string) => {
+      const next = await window.foxreader.deleteLlmProfile(profileId);
+      setLlmSettings(next);
+      pushToast('info', '已删除该 API 源配置');
+    },
+    [pushToast],
+  );
+
+  const handleSetActiveLlmProfile = useCallback(async (profileId: string) => {
+    const next = await window.foxreader.setActiveLlmProfile(profileId);
+    setLlmSettings(next);
+  }, []);
+
+  const handleOpenSettingsDefault = useCallback(() => {
+    setSettingsFocusSection(null);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleOpenLlmSettings = useCallback(() => {
+    setSettingsFocusSection('llm');
+    setSettingsOpen(true);
+  }, []);
+
   const handleSelectAnnotationFromPdf = useCallback((annotation: Annotation) => {
     setSelectedAnnotationId(annotation.id);
     setRightCollapsed(false);
@@ -831,24 +1101,101 @@ export function App() {
     [pushToast],
   );
 
-  // Window-wide external PDF drag-and-drop
-  const handleWindowDragOver = (e: React.DragEvent) => {
-    if (e.dataTransfer.types.includes('Files')) {
+  // Window-wide external PDF / Markdown drag-and-drop overlay tracking.
+  // Uses capture-phase window listeners + viewport/relatedTarget checks + inactivity watchdog
+  // so dragging out of the window (or dropping onto a sidebar folder that calls stopPropagation)
+  // can never leave the drop overlay stuck.
+  const dragDepthRef = useRef(0);
+  const dragWatchdogRef = useRef<number | null>(null);
+
+  const clearWindowFileDrag = useCallback(() => {
+    dragDepthRef.current = 0;
+    if (dragWatchdogRef.current !== null) {
+      window.clearTimeout(dragWatchdogRef.current);
+      dragWatchdogRef.current = null;
+    }
+    setWindowFileDragOver(false);
+  }, []);
+
+  useEffect(() => {
+    const hasExternalFiles = (e: DragEvent): boolean =>
+      Boolean(e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files'));
+
+    const armWatchdog = () => {
+      if (dragWatchdogRef.current !== null) {
+        window.clearTimeout(dragWatchdogRef.current);
+      }
+      // Chromium fires dragover continuously (~30-100ms) while dragging inside the viewport;
+      // once the cursor exits the OS window or cancels outside, dragover stops and this cleans up.
+      dragWatchdogRef.current = window.setTimeout(() => {
+        clearWindowFileDrag();
+      }, 220);
+    };
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!hasExternalFiles(e)) return;
+      dragDepthRef.current += 1;
+      setWindowFileDragOver(true);
+      armWatchdog();
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      if (!hasExternalFiles(e)) return;
       e.preventDefault();
       setWindowFileDragOver(true);
-    }
-  };
+      armWatchdog();
+    };
 
-  const handleWindowDragLeave = (e: React.DragEvent) => {
-    if (e.currentTarget === e.target) {
-      setWindowFileDragOver(false);
-    }
-  };
+    const onDragLeave = (e: DragEvent) => {
+      if (!hasExternalFiles(e)) return;
+      dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+      const exitedViewport =
+        e.relatedTarget === null ||
+        e.clientX <= 0 ||
+        e.clientY <= 0 ||
+        e.clientX >= window.innerWidth ||
+        e.clientY >= window.innerHeight;
+      if (exitedViewport || dragDepthRef.current === 0) {
+        clearWindowFileDrag();
+      }
+    };
+
+    const onDropCapture = () => {
+      clearWindowFileDrag();
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        clearWindowFileDrag();
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter, true);
+    window.addEventListener('dragover', onDragOver, true);
+    window.addEventListener('dragleave', onDragLeave, true);
+    window.addEventListener('drop', onDropCapture, true);
+    window.addEventListener('dragend', clearWindowFileDrag, true);
+    window.addEventListener('blur', clearWindowFileDrag);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter, true);
+      window.removeEventListener('dragover', onDragOver, true);
+      window.removeEventListener('dragleave', onDragLeave, true);
+      window.removeEventListener('drop', onDropCapture, true);
+      window.removeEventListener('dragend', clearWindowFileDrag, true);
+      window.removeEventListener('blur', clearWindowFileDrag);
+      window.removeEventListener('keydown', onKeyDown);
+      if (dragWatchdogRef.current !== null) {
+        window.clearTimeout(dragWatchdogRef.current);
+        dragWatchdogRef.current = null;
+      }
+    };
+  }, [clearWindowFileDrag]);
 
   const handleWindowDrop = (e: React.DragEvent) => {
     if (!e.dataTransfer.types.includes('Files')) return;
     e.preventDefault();
-    setWindowFileDragOver(false);
+    clearWindowFileDrag();
     if (e.dataTransfer.files.length > 0) {
       const targetFolder = activeView === 'folder' ? activeFolderId : null;
       void handleImportFiles(Array.from(e.dataTransfer.files), targetFolder);
@@ -857,8 +1204,6 @@ export function App() {
 
   return (
     <div
-      onDragOver={handleWindowDragOver}
-      onDragLeave={handleWindowDragLeave}
       onDrop={handleWindowDrop}
       className="h-screen w-screen overflow-hidden flex bg-slate-100 text-slate-900 relative border-t border-slate-200/80"
     >
@@ -901,7 +1246,7 @@ export function App() {
             setConfirmBatchDelete({ papers: items, onDone })
           }
           onChangePaperStatus={handleChangePaperStatus}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={handleOpenSettingsDefault}
         />
       )}
 
@@ -914,7 +1259,7 @@ export function App() {
           onToggleLeft={() => setLeftCollapsed((p) => !p)}
           onToggleRight={() => setRightCollapsed((p) => !p)}
           onToggleFullscreen={() => void window.foxreader.toggleFullscreen()}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={handleOpenSettingsDefault}
           onCopyText={handleCopyText}
           onChangePaperStatus={handleChangePaperStatus}
           onSaveProgress={handleSaveProgress}
@@ -936,7 +1281,7 @@ export function App() {
           onToggleLeft={() => setLeftCollapsed((p) => !p)}
           onToggleRight={() => setRightCollapsed((p) => !p)}
           onToggleFullscreen={() => void window.foxreader.toggleFullscreen()}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={handleOpenSettingsDefault}
           onSaveProgress={handleSaveProgress}
           onSyncPageCount={handleSyncPageCount}
           onCurrentPageChange={setCurrentPdfPage}
@@ -956,6 +1301,11 @@ export function App() {
 
       {!rightCollapsed && (
         <RightSidebar
+          width={effectiveRightSidebarWidth}
+          isResizing={isResizingRight}
+          onResizePointerDown={handleStartResizeRight}
+          onResizeDoubleClick={handleResetRightSidebarWidth}
+          onResizeKeyDown={handleResizeRightByKey}
           selectedPaper={selectedPaper}
           annotations={annotations}
           note={paperNote}
@@ -965,12 +1315,18 @@ export function App() {
           reextractingMeta={reextractingMeta}
           enrichingOnline={enrichingOnline}
           currentPdfPage={currentPdfPage}
+          llmSettings={llmSettings}
           onChangeTab={setRightTab}
           onJumpToAnnotation={handleJumpToAnnotation}
           onJumpToPage={handleJumpToPage}
           onUpdateAnnotation={handleUpdateAnnotation}
           onDeleteAnnotation={handleDeleteAnnotation}
           onSaveNote={handleSaveNote}
+          onAppendAiToNote={handleAppendAiToNote}
+          onSetActiveLlmProfile={handleSetActiveLlmProfile}
+          onOpenLlmSettings={handleOpenLlmSettings}
+          onSuccessToast={(msg) => pushToast('success', msg)}
+          onErrorToast={(msg) => pushToast('error', msg)}
           onCopyText={handleCopyText}
           onCopyBibtex={handleCopyPaperBibtex}
           onSearchTerm={handleSearchByTerm}
@@ -1071,11 +1427,21 @@ export function App() {
         dataDir={dataDir}
         appVersion={appVersion}
         connectorStatus={connectorStatus}
+        llmSettings={llmSettings}
+        focusSection={settingsFocusSection}
         autoCheckNonce={settingsAutoCheckNonce}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsFocusSection(null);
+        }}
         onSelectDataDir={handleSelectDataDir}
         onOpenDataDir={(subDir) => window.foxreader.openDataDir(subDir)}
         onResetConnectorToken={handleResetConnectorToken}
+        onSaveLlmProfile={handleSaveLlmProfile}
+        onDeleteLlmProfile={handleDeleteLlmProfile}
+        onSetActiveLlmProfile={handleSetActiveLlmProfile}
+        onTestLlmProfile={(input) => window.foxreader.testLlmProfile(input)}
+        onFetchLlmModels={(input) => window.foxreader.fetchLlmModels(input)}
         onCheckForUpdates={() => window.foxreader.checkForUpdates()}
         onDownloadUpdate={(input) => window.foxreader.downloadUpdate(input)}
         onCancelUpdateDownload={() => window.foxreader.cancelUpdateDownload()}
