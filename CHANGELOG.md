@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-06
+
+### Fixed
+
+- Fixed external browser links silently failing to open on Windows hosts where the running browser runs under a different UAC/UIPI integrity level (e.g., elevated Chrome vs. standard FoxReader) by prioritizing PowerShell `Start-Process` (`UseShellExecute = true`, URL passed safely via `$env:FOX_OPEN_URL`) ahead of direct executable spawn and shell fallbacks.
+- Hardened `extractExecutableFromWindowsCommand` so malformed leading-quote command strings cannot fall through to unquoted regex matching.
+
 ## [0.5.2] - 2026-12-06
 
 ### Fixed

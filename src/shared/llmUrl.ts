@@ -115,7 +115,7 @@ export function extractExecutableFromWindowsCommand(
   if (!trimmed) return null;
 
   const quotedMatch = /^"([^"]+\.exe)"/i.exec(trimmed);
-  const unquotedMatch = !quotedMatch ? /^(\S+\.exe)/i.exec(trimmed) : null;
+  const unquotedMatch = !quotedMatch && !trimmed.startsWith('"') ? /^(\S+\.exe)/i.exec(trimmed) : null;
   const rawExe = (quotedMatch?.[1] ?? unquotedMatch?.[1] ?? '').trim();
   if (!rawExe) return null;
 

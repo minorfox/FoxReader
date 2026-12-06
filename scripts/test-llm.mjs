@@ -89,6 +89,7 @@ async function main() {
       extractExecutableFromWindowsCommand('C:\\Tools\\firefox.exe %1'),
       'C:\\Tools\\firefox.exe',
     );
+    assert.equal(extractExecutableFromWindowsCommand('"C:\\App\\a.exe " %1'), null);
     assert.equal(extractExecutableFromWindowsCommand('not-an-executable --flag'), null);
     assert.equal(extractExecutableFromWindowsCommand('   '), null);
     assert.equal(

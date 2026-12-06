@@ -179,7 +179,48 @@ function tryOpenViaWindowsExplorer(safeUrl: string): Promise<boolean> {
   });
 }
 
+function openUrlViaWindowsPowerShell(safeUrl: string): Promise<void> {
+  const psExe = path.join(
+    process.env.SystemRoot || 'C:\\Windows',
+    'System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+  );
+  const bin = fs.existsSync(psExe) ? psExe : 'powershell.exe';
+  return new Promise((resolve, reject) => {
+    execFile(
+      bin,
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-Command',
+        "$ErrorActionPreference = 'Stop'; Start-Process -FilePath $env:FOX_OPEN_URL",
+      ],
+      {
+        windowsHide: true,
+        env: { ...process.env, FOX_OPEN_URL: safeUrl },
+      },
+      (err) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        resolve();
+      },
+    );
+  });
+}
+
 async function openUrlOnWindows(safeUrl: string): Promise<void> {
+  // PowerShell Start-Process uses .NET UseShellExecute=true without SEE_MASK_FLAG_NO_UI,
+  // matching the working Windows Shell handoff even when Chromium/Chrome runs at differing integrity.
+  try {
+    await openUrlViaWindowsPowerShell(safeUrl);
+    return;
+  } catch {
+    // Fall through to registry-resolved browser & desktop shell fallbacks
+  }
+
   if (await isWindowsProcessElevated()) {
     if (await tryOpenViaWindowsExplorer(safeUrl)) return;
   } else {
