@@ -102,3 +102,36 @@ export function normalizeAllowedExternalUrl(rawUrl: string): string {
   }
   return parsed.toString();
 }
+
+/**
+ * Extracts the `.exe` path from a Windows registry `shell\open\command` string and expands `%VAR%` tokens.
+ */
+export function extractExecutableFromWindowsCommand(
+  rawCommand: string,
+  env?: Record<string, string | undefined>,
+): string | null {
+  if (typeof rawCommand !== 'string') return null;
+  const trimmed = rawCommand.trim();
+  if (!trimmed) return null;
+
+  const quotedMatch = /^"([^"]+\.exe)"/i.exec(trimmed);
+  const unquotedMatch = !quotedMatch ? /^(\S+\.exe)/i.exec(trimmed) : null;
+  const rawExe = (quotedMatch?.[1] ?? unquotedMatch?.[1] ?? '').trim();
+  if (!rawExe) return null;
+
+  const lookupEnv =
+    env ?? (typeof process !== 'undefined' ? (process.env as Record<string, string | undefined>) : {});
+  const envEntries = Object.entries(lookupEnv);
+
+  const expanded = rawExe.replace(/%([^%]+)%/g, (full, varName: string) => {
+    const exact = lookupEnv[varName];
+    if (typeof exact === 'string' && exact.length > 0) return exact;
+    const found = envEntries.find(
+      ([k, v]) => k.toLowerCase() === varName.toLowerCase() && typeof v === 'string' && v.length > 0,
+    );
+    return found?.[1] ?? full;
+  });
+
+  const clean = expanded.trim();
+  return clean.toLowerCase().endsWith('.exe') ? clean : null;
+}

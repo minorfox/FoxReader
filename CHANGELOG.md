@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-06
+
+### Fixed
+
+- Fixed external browser links silently failing to open on Windows 11 (when `shell.openExternal` resolves `undefined` without launching a tab) and macOS by resolving the user's default browser `.exe` via Windows Registry (`ProgId` -> `shell\open\command`) and launching it directly with `windowsHide: false`, and prioritizing `/usr/bin/open` on macOS (`xdg-open` on Linux) before falling back to `shell.openExternal`.
+
+### Improved
+
+- Removed the redundant permanent「复制网址」button next to API preset console links in `SettingsModal`, keeping the clean 1-click「去 XX 领 Key ↗」button with automatic clipboard fallback on actual errors.
+
 ## [0.5.1] - 2026-12-05
 
 ### Fixed

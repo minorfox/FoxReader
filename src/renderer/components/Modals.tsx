@@ -803,7 +803,6 @@ function LlmSettingsSection({
   const [fetchingModels, setFetchingModels] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [copiedKeyUrl, setCopiedKeyUrl] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const editingProfile: LlmProfile | null = editingId
@@ -826,7 +825,6 @@ function LlmSettingsSection({
     setShowKey(false);
     setModel('');
     setFetchedModels([]);
-    setCopiedKeyUrl(false);
     setFeedback(null);
     setEditorOpen(true);
   };
@@ -844,7 +842,6 @@ function LlmSettingsSection({
     setShowKey(false);
     setModel(profile.model);
     setFetchedModels([]);
-    setCopiedKeyUrl(false);
     setFeedback(null);
     setEditorOpen(true);
   };
@@ -861,18 +858,7 @@ function LlmSettingsSection({
       if (!model.trim()) setModel(preset.model);
     }
     setFetchedModels([]);
-    setCopiedKeyUrl(false);
     setFeedback(null);
-  };
-
-  const handleCopyPresetKeyUrl = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedKeyUrl(true);
-      setTimeout(() => setCopiedKeyUrl(false), 1800);
-    } catch {
-      setFeedback({ ok: false, text: `复制网址失败，请手动访问：${url}` });
-    }
   };
 
   const handleOpenPresetKeyUrl = async (url: string) => {
@@ -1127,35 +1113,15 @@ function LlmSettingsSection({
           {activePreset && (
             <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2 flex items-center justify-between gap-2 text-[11px] text-slate-600">
               <span className="leading-relaxed min-w-0">{activePreset.guide}</span>
-              <div className="flex items-center gap-1 shrink-0">
-                <button
-                  type="button"
-                  title={activePreset.keyUrl}
-                  onClick={() => void handleOpenPresetKeyUrl(activePreset.keyUrl)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-violet-200 bg-violet-50 text-[10.5px] font-medium text-violet-700 hover:bg-violet-100 transition"
-                >
-                  <span>{activePreset.keyLinkLabel}</span>
-                  <ExternalLink className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  title={`复制链接地址：${activePreset.keyUrl}`}
-                  onClick={() => void handleCopyPresetKeyUrl(activePreset.keyUrl)}
-                  className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md border border-slate-200 bg-white text-[10.5px] text-slate-600 hover:border-violet-300 hover:text-violet-700 transition"
-                >
-                  {copiedKeyUrl ? (
-                    <>
-                      <Check className="w-3 h-3 text-emerald-600" />
-                      <span className="text-emerald-700">已复制</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3 h-3" />
-                      <span>复制网址</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              <button
+                type="button"
+                title={activePreset.keyUrl}
+                onClick={() => void handleOpenPresetKeyUrl(activePreset.keyUrl)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-violet-200 bg-violet-50 text-[10.5px] font-medium text-violet-700 hover:bg-violet-100 shrink-0 transition"
+              >
+                <span>{activePreset.keyLinkLabel}</span>
+                <ExternalLink className="w-3 h-3" />
+              </button>
             </div>
           )}
 

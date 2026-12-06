@@ -47,6 +47,7 @@ async function main() {
     const {
       buildChatCompletionsUrl,
       buildModelsUrl,
+      extractExecutableFromWindowsCommand,
       extractThinkBlocks,
       listOpenAiModels,
       normalizeAllowedExternalUrl,
@@ -70,6 +71,26 @@ async function main() {
     assert.throws(() => normalizeAllowedExternalUrl('javascript:alert(1)'));
     assert.throws(() => normalizeAllowedExternalUrl('ms-msdt:id'));
     assert.throws(() => normalizeAllowedExternalUrl('   '));
+
+    assert.equal(
+      extractExecutableFromWindowsCommand(
+        '"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --single-argument %1',
+      ),
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    );
+    assert.equal(
+      extractExecutableFromWindowsCommand(
+        '"%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe" -- "%1"',
+        { 'ProgramFiles(x86)': 'C:\\Program Files (x86)' },
+      ),
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    );
+    assert.equal(
+      extractExecutableFromWindowsCommand('C:\\Tools\\firefox.exe %1'),
+      'C:\\Tools\\firefox.exe',
+    );
+    assert.equal(extractExecutableFromWindowsCommand('not-an-executable --flag'), null);
+    assert.equal(extractExecutableFromWindowsCommand('   '), null);
     assert.equal(
       buildChatCompletionsUrl('https://api.deepseek.com'),
       'https://api.deepseek.com/v1/chat/completions',

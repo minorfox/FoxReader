@@ -25,7 +25,10 @@ import { checkLatestGithubRelease, fetchOpenAlexMetadata, translateSelectionText
 import { extractOpenFilePaths } from './openFileArgs.js';
 import { SettingsManager, type SecretCodec } from './settings.js';
 import { AppUpdaterManager } from './updater.js';
-import { normalizeAllowedExternalUrl } from '../shared/llmUrl.js';
+import {
+  extractExecutableFromWindowsCommand,
+  normalizeAllowedExternalUrl,
+} from '../shared/llmUrl.js';
 import type {
   AppMenuAction,
   CreateAnnotationInput,
@@ -90,23 +93,105 @@ function runExecFile(command: string, args: string[]): Promise<void> {
   });
 }
 
-async function openUrlViaWindowsFallback(safeUrl: string): Promise<void> {
+function queryWindowsRegistry(keyPath: string, valueName?: string): Promise<string> {
+  if (process.platform !== 'win32') return Promise.resolve('');
+  const args = valueName ? ['query', keyPath, '/v', valueName] : ['query', keyPath, '/ve'];
+  return new Promise((resolve) => {
+    execFile('reg.exe', args, { windowsHide: true }, (err, stdout) => {
+      if (err || !stdout) {
+        resolve('');
+        return;
+      }
+      resolve(stdout);
+    });
+  });
+}
+
+async function resolveWindowsDefaultBrowserExe(): Promise<string | null> {
+  const userChoiceOut =
+    (await queryWindowsRegistry(
+      'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoiceLatest\\ProgId',
+      'ProgId',
+    )) ||
+    (await queryWindowsRegistry(
+      'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice',
+      'ProgId',
+    ));
+
+  const progMatch = /REG_SZ\s+([^\r\n]+)/i.exec(userChoiceOut);
+  const progId = progMatch?.[1]?.trim() ?? '';
+
+  let cmdOut = '';
+  if (progId) {
+    cmdOut =
+      (await queryWindowsRegistry(`HKCU\\Software\\Classes\\${progId}\\shell\\open\\command`)) ||
+      (await queryWindowsRegistry(`HKCR\\${progId}\\shell\\open\\command`));
+  }
+  if (!cmdOut) {
+    cmdOut = await queryWindowsRegistry('HKCR\\https\\shell\\open\\command');
+  }
+
+  const cmdMatch = /REG_(?:EXPAND_)?SZ\s+([^\r\n]+)/i.exec(cmdOut);
+  const rawCmd = cmdMatch?.[1]?.trim() ?? '';
+  if (!rawCmd) return null;
+
+  const exe = extractExecutableFromWindowsCommand(rawCmd, process.env);
+  if (!exe || !fs.existsSync(exe)) return null;
+
+  const baseName = path.basename(exe).toLowerCase();
+  if (baseName === 'iexplore.exe' || baseName === 'rundll32.exe' || baseName === 'foxreader.exe') {
+    return null;
+  }
+  return exe;
+}
+
+function spawnDetachedGui(bin: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const child = spawn(bin, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: false,
+    });
+    child.once('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+    child.once('spawn', () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+function tryOpenViaWindowsExplorer(safeUrl: string): Promise<boolean> {
   // Explorer treats unescaped commas as CLI switch delimiters
   const explorerUrl = safeUrl.replace(/,/g, '%2C');
-  const explorerStarted = await new Promise<boolean>((resolve) => {
-    execFile('explorer.exe', [explorerUrl], { windowsHide: true }, (err) => {
+  return new Promise<boolean>((resolve) => {
+    execFile('explorer.exe', [explorerUrl], { windowsHide: false }, (err) => {
       // explorer.exe routinely exits with status 1 after delegating to the running desktop shell
       const spawnCode = (err as NodeJS.ErrnoException | null)?.code;
       resolve(typeof spawnCode !== 'string');
     });
   });
-  if (explorerStarted) return;
+}
 
-  try {
-    await runExecFile('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl]);
-    return;
-  } catch {
-    // Fall back to direct browser executable launch below
+async function openUrlOnWindows(safeUrl: string): Promise<void> {
+  if (await isWindowsProcessElevated()) {
+    if (await tryOpenViaWindowsExplorer(safeUrl)) return;
+  } else {
+    const defaultExe = await resolveWindowsDefaultBrowserExe();
+    if (defaultExe) {
+      try {
+        await spawnDetachedGui(defaultExe, [safeUrl]);
+        return;
+      } catch {
+        // Fall through to standard browser candidates
+      }
+    }
   }
 
   const browserCandidates = [
@@ -117,56 +202,56 @@ async function openUrlViaWindowsFallback(safeUrl: string): Promise<void> {
       'Microsoft\\Edge\\Application\\msedge.exe',
     ),
     path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Microsoft\\Edge\\Application\\msedge.exe'),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Mozilla Firefox\\firefox.exe'),
+    path.join(
+      process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+      'Mozilla Firefox\\firefox.exe',
+    ),
   ].filter((p) => Boolean(p) && fs.existsSync(p));
 
   for (const bin of browserCandidates) {
     try {
-      const child = spawn(bin, [safeUrl], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.unref();
+      await spawnDetachedGui(bin, [safeUrl]);
       return;
     } catch {
       // Try next browser binary
     }
   }
 
-  throw new Error('未能唤起系统默认浏览器，请复制链接后在浏览器中打开。');
+  if (await tryOpenViaWindowsExplorer(safeUrl)) return;
+
+  try {
+    await runExecFile('rundll32.exe', ['url.dll,FileProtocolHandler', safeUrl]);
+    return;
+  } catch {
+    // Final fallback to Electron shell.openExternal
+  }
+
+  await shell.openExternal(safeUrl);
 }
 
 async function openExternalUrlSafely(rawUrl: string): Promise<void> {
   const safeUrl = normalizeAllowedExternalUrl(rawUrl);
 
   if (process.platform === 'win32') {
-    if (await isWindowsProcessElevated()) {
-      await openUrlViaWindowsFallback(safeUrl);
-      return;
-    }
-    try {
-      await shell.openExternal(safeUrl);
-      return;
-    } catch {
-      await openUrlViaWindowsFallback(safeUrl);
-      return;
-    }
+    await openUrlOnWindows(safeUrl);
+    return;
   }
 
   if (process.platform === 'darwin') {
     try {
-      await shell.openExternal(safeUrl, { activate: true });
+      await runExecFile('/usr/bin/open', [safeUrl]);
       return;
     } catch {
-      await runExecFile('/usr/bin/open', [safeUrl]);
+      await shell.openExternal(safeUrl, { activate: true });
       return;
     }
   }
 
   try {
-    await shell.openExternal(safeUrl);
-  } catch {
     await runExecFile('xdg-open', [safeUrl]);
+  } catch {
+    await shell.openExternal(safeUrl);
   }
 }
 
