@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import rehypeKatex from 'rehype-katex';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS } from '../lib/markdownPipeline';
 import {
   BookMarked,
   BookOpen,
@@ -476,9 +474,14 @@ function PaperNoteEditor({
           {draft.trim() ? (
             <div className="fox-markdown">
               <ReactMarkdown
-                remarkPlugins={[remarkGfm, remarkMath]}
-                rehypePlugins={[rehypeKatex]}
+                remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+                rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
                 components={{
+                  table: ({ children, ...rest }) => (
+                    <div className="fox-table-scroll">
+                      <table {...rest}>{children}</table>
+                    </div>
+                  ),
                   a: ({ href, children, ...rest }) => {
                     const pageNum = parseFoxPageHref(href);
                     if (pageNum !== null && isPdf) {

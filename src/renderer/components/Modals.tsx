@@ -800,6 +800,8 @@ function LlmSettingsSection({
   const [showKey, setShowKey] = useState(false);
   const [model, setModel] = useState('');
   const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [modelFilter, setModelFilter] = useState('');
+  const [showAllModels, setShowAllModels] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -825,6 +827,8 @@ function LlmSettingsSection({
     setShowKey(false);
     setModel('');
     setFetchedModels([]);
+    setModelFilter('');
+    setShowAllModels(false);
     setFeedback(null);
     setEditorOpen(true);
   };
@@ -842,6 +846,8 @@ function LlmSettingsSection({
     setShowKey(false);
     setModel(profile.model);
     setFetchedModels([]);
+    setModelFilter('');
+    setShowAllModels(false);
     setFeedback(null);
     setEditorOpen(true);
   };
@@ -858,6 +864,8 @@ function LlmSettingsSection({
       if (!model.trim()) setModel(preset.model);
     }
     setFetchedModels([]);
+    setModelFilter('');
+    setShowAllModels(false);
     setFeedback(null);
   };
 
@@ -881,6 +889,12 @@ function LlmSettingsSection({
   };
 
   const activePreset = LLM_PROVIDER_PRESETS.find((p) => p.id === selectedPresetId) ?? null;
+
+  const trimmedModelFilter = modelFilter.trim().toLowerCase();
+  const matchingModels = trimmedModelFilter
+    ? fetchedModels.filter((m) => m.toLowerCase().includes(trimmedModelFilter))
+    : fetchedModels;
+  const visibleModels = showAllModels ? matchingModels : matchingModels.slice(0, 40);
 
   let endpointPreview = '';
   let endpointError = '';
@@ -910,6 +924,8 @@ function LlmSettingsSection({
         return;
       }
       setFetchedModels(res.models);
+      setModelFilter('');
+      setShowAllModels(false);
       if (res.models.length > 0 && !model.trim()) {
         setModel(res.models[0]);
       }
@@ -1213,21 +1229,69 @@ function LlmSettingsSection({
               className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-violet-500/30 focus:border-violet-500"
             />
             {fetchedModels.length > 0 && (
-              <div className="mt-1.5 flex flex-wrap gap-1 max-h-24 overflow-y-auto">
-                {fetchedModels.slice(0, 30).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setModel(m)}
-                    className={`px-2 py-0.5 rounded border text-[10px] font-mono transition ${
-                      model === m
-                        ? 'border-violet-400 bg-violet-100 text-violet-900'
-                        : 'border-slate-200 bg-white text-slate-600 hover:border-violet-300'
-                    }`}
-                  >
-                    {m}
-                  </button>
-                ))}
+              <div className="mt-2 space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={modelFilter}
+                    onChange={(e) => {
+                      setModelFilter(e.target.value);
+                      setShowAllModels(false);
+                    }}
+                    placeholder={`筛选已拉取的 ${fetchedModels.length} 个模型（如 qwen / deepseek）...`}
+                    className="flex-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-mono text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-violet-400"
+                  />
+                  {modelFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setModelFilter('');
+                        setShowAllModels(false);
+                      }}
+                      className="text-[10.5px] text-slate-500 hover:text-slate-800 shrink-0"
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
+                {matchingModels.length > 0 ? (
+                  <>
+                    <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                      {visibleModels.map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setModel(m)}
+                          className={`px-2 py-0.5 rounded border text-[10px] font-mono transition ${
+                            model === m
+                              ? 'border-violet-400 bg-violet-100 text-violet-900'
+                              : 'border-slate-200 bg-white text-slate-600 hover:border-violet-300'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                    {matchingModels.length > 40 && (
+                      <div className="flex items-center justify-between text-[10.5px] text-slate-500">
+                        <span>
+                          已显示 {visibleModels.length} / {matchingModels.length} 个匹配模型
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowAllModels((v) => !v)}
+                          className="text-violet-700 hover:underline"
+                        >
+                          {showAllModels ? '收起' : `展开全部 (${matchingModels.length})`}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="text-[10.5px] text-amber-700">
+                    未找到包含「{modelFilter.trim()}」的模型，可直接在上方输入框手动填写。
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1616,7 +1680,7 @@ export function SettingsModal({
                     <span>{updateResult.error}</span>
                     <button
                       type="button"
-                      onClick={() => void onOpenExternalUrl(updateResult.releaseUrl)}
+                      onClick={() => void onOpenExternalUrl(updateResult.releaseUrl).catch(() => undefined)}
                       className="inline-flex items-center gap-1 underline shrink-0"
                     >
                       打开发布页
@@ -1636,7 +1700,7 @@ export function SettingsModal({
                       </div>
                       <button
                         type="button"
-                        onClick={() => void onOpenExternalUrl(updateResult.releaseUrl)}
+                        onClick={() => void onOpenExternalUrl(updateResult.releaseUrl).catch(() => undefined)}
                         className="inline-flex items-center gap-1 text-[11px] text-violet-700 hover:underline shrink-0"
                       >
                         去 GitHub 下载
@@ -1727,7 +1791,7 @@ export function SettingsModal({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => void onOpenExternalUrl(updateResult.releaseUrl)}
+                            onClick={() => void onOpenExternalUrl(updateResult.releaseUrl).catch(() => undefined)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-600 text-white font-medium hover:bg-violet-700 transition"
                           >
                             前往下载
@@ -1770,7 +1834,7 @@ export function SettingsModal({
               </button>
               <button
                 type="button"
-                onClick={() => void onOpenExternalUrl('https://github.com/minorfox/FoxReader')}
+                onClick={() => void onOpenExternalUrl('https://github.com/minorfox/FoxReader').catch(() => undefined)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:border-violet-300 hover:text-violet-700 transition"
               >
                 <ExternalLink className="w-3.5 h-3.5" />

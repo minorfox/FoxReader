@@ -178,6 +178,15 @@
   background: #f8fafc;
   font-weight: 600;
 }
+.fox-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+.fox-markdown-doc u,
+.fox-markdown u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .fox-markdown hr {
   border: none;
   border-top: 1px solid #e2e8f0;

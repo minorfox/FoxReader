@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/minorfox/FoxReader/releases"><img src="https://img.shields.io/badge/Release-v0.5.3-7c3aed" alt="Release v0.5.3" /></a>
+  <a href="https://github.com/minorfox/FoxReader/releases"><img src="https://img.shields.io/badge/Release-v0.5.4-7c3aed" alt="Release v0.5.4" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="MIT License" /></a>
 </p>
 
@@ -31,11 +31,11 @@
 前往 [GitHub Releases](https://github.com/minorfox/FoxReader/releases) 下载对应平台安装包（由 [GitHub Actions](./.github/workflows/release.yml) 基于公开源码自动构建，并附带 `SHA256SUMS.txt` 校验文件）：
 
 - **Windows（x64）**：
-  - 安装版：`FoxReader.Setup.0.5.3.exe`
-  - 绿色免安装版：`FoxReader.0.5.3.exe`
+  - 安装版：`FoxReader.Setup.0.5.4.exe`
+  - 绿色免安装版：`FoxReader.0.5.4.exe`
   - > **Windows SmartScreen 提示说明**：个人开源项目未购买商业代码签名证书，首次运行若弹出「Windows 已保护你的电脑」，点击 **「更多信息 → 仍要运行」** 即可（也可在 Release 页核对 SHA-256 校验值）。
 - **macOS（Apple Silicon / Intel）**：
-  - 安装镜像：`FoxReader-0.5.3-arm64.dmg` / `FoxReader-0.5.3.dmg`
+  - 安装镜像：`FoxReader-0.5.4-arm64.dmg` / `FoxReader-0.5.4.dmg`
   - > **macOS「已损坏，无法打开」说明**：开源项目未购买商业 Apple Developer ID 公证，通过浏览器直接下载安装或覆盖升级时，macOS Gatekeeper 会写入 `com.apple.quarantine` 隔离标记并误报「已损坏」（并非安装包损坏）。将 `FoxReader.app` 拖入「应用程序」后，在终端执行系统完整路径命令即可正常打开（使用 `/usr/bin/xattr` 可避免 Conda / Homebrew 同名工具报 `invalid option`）：
     > ```bash
     > /usr/bin/xattr -r -d com.apple.quarantine /Applications/FoxReader.app
@@ -47,7 +47,7 @@
 仓库内 [`chrome-extension/`](./chrome-extension/README.md) 目录下提供了配套的 Manifest V3 浏览器扩展：
 
 - **Microsoft Edge（已上架扩展商店）**：直接在 Edge 加载项商店搜索 **`FoxReader Connector`** 一键安装。
-- **Google Chrome（应用商店审核中）**：审核通过前可从 GitHub Releases 下载并解压 `FoxReader-Chrome-Extension-0.5.3.zip`（或直接使用仓库 `chrome-extension/` 目录），在 Chrome 打开 `chrome://extensions/` → 开启右上角「开发者模式」→「加载已解压的扩展程序」选中扩展文件夹。
+- **Google Chrome（应用商店审核中）**：审核通过前可从 GitHub Releases 下载并解压 `FoxReader-Chrome-Extension-0.5.4.zip`（或直接使用仓库 `chrome-extension/` 目录），在 Chrome 打开 `chrome://extensions/` → 开启右上角「开发者模式」→「加载已解压的扩展程序」选中扩展文件夹。
 
 安装后启动桌面端 FoxReader，进入「设置 → Edge / Chrome 浏览器插件连接」复制 32 位配对码粘贴绑定，即可带当前浏览器登录态一键抓取 PDF 与学术元信息并导入指定文件夹。
 

@@ -51,6 +51,7 @@ async function main() {
       extractThinkBlocks,
       listOpenAiModels,
       normalizeAllowedExternalUrl,
+      rankOpenAiModels,
       streamOpenAiChatCompletion,
       testOpenAiConnection,
     } = await import(pathToFileURL(llmBundlePath).toString());
@@ -196,7 +197,20 @@ async function main() {
       const reqUrl = req.url || '/';
       if (req.method === 'GET' && reqUrl.endsWith('/models')) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ data: [{ id: 'gpt-4o' }, { id: 'deepseek-chat' }] }));
+        res.end(
+          JSON.stringify({
+            data: [
+              { id: 'cmaas-qwen3.8-flash' },
+              { id: 'text-embedding-v3' },
+              { id: 'cosyvoice-v1' },
+              { id: 'wanx-v1' },
+              { id: 'qwen-plus' },
+              { id: 'qwen-max' },
+              { id: 'gpt-4o' },
+              { id: 'deepseek-chat' },
+            ],
+          }),
+        );
         return;
       }
 
@@ -274,9 +288,32 @@ async function main() {
     const mockBaseUrl = `http://127.0.0.1:${addr.port}/v1`;
 
     try {
+      const rankedDirect = rankOpenAiModels([
+        'cmaas-qwen3.8-flash',
+        'wanx-v1',
+        'qwen-plus',
+        'qwen-plus',
+        'deepseek-chat',
+      ]);
+      assert.deepEqual(rankedDirect, [
+        'deepseek-chat',
+        'qwen-plus',
+        'cmaas-qwen3.8-flash',
+        'wanx-v1',
+      ]);
+
       const modelsRes = await listOpenAiModels({ baseUrl: mockBaseUrl, apiKey: 'sk-test' });
       assert.equal(modelsRes.ok, true);
-      assert.deepEqual(modelsRes.models, ['deepseek-chat', 'gpt-4o']);
+      assert.deepEqual(modelsRes.models, [
+        'deepseek-chat',
+        'gpt-4o',
+        'qwen-max',
+        'qwen-plus',
+        'cmaas-qwen3.8-flash',
+        'cosyvoice-v1',
+        'text-embedding-v3',
+        'wanx-v1',
+      ]);
 
       const testOk = await testOpenAiConnection({
         baseUrl: mockBaseUrl,

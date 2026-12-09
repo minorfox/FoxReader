@@ -362,6 +362,32 @@ export async function testOpenAiConnection(options: {
   }
 }
 
+const DEPRIORITIZED_MODEL_PREFIX_RE = /^(cmaas-|ft:|tuned-|batch-|eval-)/i;
+const NON_CHAT_MODEL_KEYWORD_RE =
+  /(embedding|rerank|bge-|gte-|whisper|tts|asr|speech|audio|paraformer|cosyvoice|sambert|sensevoice|wanx|wan2|flux|dall-e|imagen|stable-diffusion|sdxl|kolors|cogvideo|cogview|moderation|realtime|transcribe|ocr)/i;
+
+/**
+ * Partition returned model IDs into primary chat/reasoning models first and
+ * internal/non-chat models second, sorting each bucket alphabetically.
+ */
+export function rankOpenAiModels(models: readonly string[]): string[] {
+  const unique = Array.from(new Set(models.map((m) => m.trim()).filter(Boolean)));
+  const primary: string[] = [];
+  const secondary: string[] = [];
+
+  for (const id of unique) {
+    if (DEPRIORITIZED_MODEL_PREFIX_RE.test(id) || NON_CHAT_MODEL_KEYWORD_RE.test(id)) {
+      secondary.push(id);
+    } else {
+      primary.push(id);
+    }
+  }
+
+  primary.sort((a, b) => a.localeCompare(b));
+  secondary.sort((a, b) => a.localeCompare(b));
+  return [...primary, ...secondary];
+}
+
 export async function listOpenAiModels(options: {
   fetchImpl?: FetchLike;
   baseUrl: string;
@@ -403,8 +429,7 @@ export async function listOpenAiModels(options: {
         models.push(id);
       }
     }
-    models.sort((a, b) => a.localeCompare(b));
-    return { ok: true, models };
+    return { ok: true, models: rankOpenAiModels(models) };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
     return {

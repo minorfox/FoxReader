@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import {
   ArrowUpDown,
@@ -24,6 +21,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { Paper, PaperFileStatus, PaperStatus, TranslateTextResult } from '../../shared/types';
+import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS } from '../lib/markdownPipeline';
 import { DocumentLoadErrorCard } from './DocumentLoadErrorCard';
 
 const STATUS_LABEL: Record<PaperStatus, string> = {
@@ -404,8 +402,15 @@ export function MarkdownReader({
   const renderedArticle = useMemo(
     () => (
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex]}
+        remarkPlugins={MARKDOWN_REMARK_PLUGINS}
+        rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
+        components={{
+          table: ({ children, ...rest }) => (
+            <div className="fox-table-scroll">
+              <table {...rest}>{children}</table>
+            </div>
+          ),
+        }}
       >
         {bodyMarkdown}
       </ReactMarkdown>

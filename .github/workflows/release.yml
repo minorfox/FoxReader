@@ -51,6 +51,7 @@ jobs:
           npm run test:connector
           npm run test:open-file
           npm run test:llm
+          npm run test:markdown
 
       - name: Build & package application
         env:

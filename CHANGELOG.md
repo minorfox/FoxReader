@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-09
+
+### Fixed
+
+- Fixed Markdown documents containing raw inline HTML (e.g., complex multi-row academic tables with `<div style="overflow-x: auto;">`, `<table>`, `<thead>`, `<th rowspan="2">`, `<th colspan="2">`, `<b>`, `<u>`, `<sup>`, and inline table row highlights) rendering as escaped HTML source text instead of formatted tables across `MarkdownReader`, `RightSidebar` note previews, and `AiAnalysisPanel`.
+- Added strict defense-in-depth HTML & CSS sanitization (`rehype-raw` + `rehype-sanitize` schema + `sanitizeInlineStyle` allowlist) preserving KaTeX math (`remark-math` + `rehype-katex`), `#fox-page-N` jumps, and table layout/colors while stripping `<script>`, `<style>`, `<iframe>`, `on*` handlers, `javascript:`/`data:` links, and unsafe CSS (`url()`, `expression()`, `position`, `z-index`).
+- Hardened direct external-link button clicks (`GitHub` and release links) in `SettingsModal` with `.catch(() => undefined)` so handled failures do not surface unhandled Promise rejections.
+
+### Improved
+
+- Added `rankOpenAiModels` in `listOpenAiModels` to deprioritize internal `cmaas-*`/`ft:` prefixes and non-chat modalities (`embedding`, `rerank`, `cosyvoice`, `wanx`, etc.) so mainstream chat/reasoning models (such as `qwen-plus`) rank first.
+- Added a live keyword filter input and expandable (>40 item) chip selector for fetched LLM models in `SettingsModal`.
+- Added `.fox-table-scroll` responsive horizontal scrolling containers around tables across all Markdown views.
+
 ## [0.5.3] - 2026-12-06
 
 ### Fixed
