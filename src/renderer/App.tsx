@@ -530,7 +530,30 @@ export function App() {
   const handleMovePaperToFolder = async (paperId: string, folderId: string | null) => {
     await window.foxreader.movePaperToFolder(paperId, folderId);
     await refreshAll();
-    pushToast('success', folderId ? '已移动论文到目标文件夹' : '已移至「未分类」');
+    const targetName = folderId
+      ? overview.folders.find((f) => f.id === folderId)?.name ?? '目标文件夹'
+      : '未分类';
+    pushToast('success', folderId ? `已移动论文至「${targetName}」` : '已移至「未分类」');
+  };
+
+  const handleMovePapersToFolder = async (
+    paperIds: string[],
+    folderId: string | null,
+    onDone?: () => void,
+  ) => {
+    if (paperIds.length === 0) return;
+    const res = await window.foxreader.movePapersToFolder(paperIds, folderId);
+    await refreshAll();
+    onDone?.();
+    const targetName = folderId
+      ? overview.folders.find((f) => f.id === folderId)?.name ?? '目标文件夹'
+      : '未分类';
+    pushToast(
+      'success',
+      folderId
+        ? `已将 ${res.movedCount} 篇论文移至「${targetName}」`
+        : `已将 ${res.movedCount} 篇论文移至「未分类」`,
+    );
   };
 
   const handleSaveMetadata = async (
@@ -1255,6 +1278,7 @@ export function App() {
           onMoveFolder={handleMoveFolder}
           onRequestDeleteFolder={setConfirmDeleteFolder}
           onMovePaperToFolder={handleMovePaperToFolder}
+          onMovePapersToFolder={handleMovePapersToFolder}
           onEditPaper={setEditingPaper}
           onCopyPaperBibtex={handleCopyPaperBibtex}
           onRequestDeletePaper={setConfirmDeletePaper}

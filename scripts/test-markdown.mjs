@@ -78,6 +78,14 @@ export function renderMarkdownHtml(markdown: string): string {
       'color: #0f172a; border-bottom: 1.5px solid #0f172a',
     );
     assert.equal(sanitizeInlineStyle('background: expression(alert(1))'), '');
+    assert.equal(
+      sanitizeInlineStyle('background: image-set("https://evil.example/a.png" 1x); color: #059669'),
+      'color: #059669',
+    );
+    assert.equal(
+      sanitizeInlineStyle('background: cross-fade(url(a.png), url(b.png), 50%)'),
+      '',
+    );
 
     // 2. Complex academic HTML table rendering (matching user's BindGuard-RAG report)
     const tableMd = `

@@ -224,6 +224,7 @@ export function AiAnalysisPanel({
 }) {
   const [messages, setMessages] = useState<PaperAiMessage[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [showNoProfileWebGuide, setShowNoProfileWebGuide] = useState(false);
   const [extracting, setExtracting] = useState(false);
   const [copyingWebPrompt, setCopyingWebPrompt] = useState(false);
   const [webPresetId, setWebPresetId] = useState<string>(ANALYSIS_PRESETS[0].id);
@@ -254,6 +255,7 @@ export function AiAnalysisPanel({
     let cancelled = false;
     setLoadingHistory(true);
     setStreamError(null);
+    setShowNoProfileWebGuide(false);
     const cachedCtx = extractedContextCacheRef.current.get(paper.id);
     setContextMeta(cachedCtx ? cachedCtx.meta : null);
 
@@ -509,6 +511,167 @@ export function AiAnalysisPanel({
   const isBusyThisPaper =
     extracting || (activeStream !== null && activeStream.paperId === paper.id);
 
+  const renderWebAiCard = () => (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+      <div className="flex items-center gap-2">
+        <ClipboardCopy className="w-4 h-4 text-slate-600 shrink-0" />
+        <div>
+          <div className="text-xs font-semibold text-slate-800">方式二：免配置 · 配合免费网页版 AI</div>
+          <div className="text-[10.5px] text-slate-500">无需 API Key，一键复制正文去网页提问</div>
+        </div>
+      </div>
+      <div className="space-y-1.5">
+        <label className="block text-[10.5px] text-slate-500">选择要带入的精读模板：</label>
+        <select
+          value={webPresetId}
+          onChange={(e) => setWebPresetId(e.target.value)}
+          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-violet-500"
+        >
+          {ANALYSIS_PRESETS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}（{p.shortDesc}）
+            </option>
+          ))}
+        </select>
+      </div>
+      <button
+        type="button"
+        disabled={copyingWebPrompt}
+        onClick={() => void handleCopyForWebAi(webPresetId)}
+        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-violet-300 hover:text-violet-700 disabled:opacity-55 transition"
+      >
+        {copyingWebPrompt ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+        ) : (
+          <ClipboardCopy className="w-3.5 h-3.5" />
+        )}
+        {copyingWebPrompt ? '正在提取正文并复制...' : '一键复制「模板 + 论文全文」'}
+      </button>
+      <div className="space-y-1 pt-0.5">
+        <div className="text-[10px] text-slate-400">或点击下方按钮自动复制并直达网页（粘贴 Ctrl+V 即可）：</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {WEB_AI_TARGETS.map((target) => (
+            <button
+              key={target.label}
+              type="button"
+              disabled={copyingWebPrompt}
+              onClick={() => void handleCopyForWebAi(webPresetId, target.url, target.label)}
+              className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] text-slate-600 hover:border-violet-300 hover:text-violet-700 disabled:opacity-50 transition"
+            >
+              <span>{target.label}</span>
+              <ExternalLink className="w-2.5 h-2.5" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderMessageList = () => (
+    <div className="space-y-2.5">
+      {messages.map((msg) =>
+        msg.role === 'user' ? (
+          <div key={msg.id} className="flex justify-end">
+            <div className="max-w-[90%] rounded-xl rounded-tr-sm bg-violet-600 text-white px-3 py-2 text-xs leading-relaxed shadow-xs">
+              {msg.promptPreset && (
+                <div className="text-[10px] font-semibold text-violet-200 mb-0.5">
+                  模板：{msg.promptPreset}
+                </div>
+              )}
+              <div className="whitespace-pre-wrap select-text">{msg.contentMd}</div>
+            </div>
+          </div>
+        ) : (
+          <div
+            key={msg.id}
+            className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span className="font-mono truncate">{msg.modelLabel || 'AI 助手'}</span>
+              {msg.promptPreset && (
+                <span className="rounded bg-violet-50 text-violet-700 px-1.5 py-0.2 font-medium shrink-0">
+                  {msg.promptPreset}
+                </span>
+              )}
+            </div>
+
+            <ReasoningFoldout reasoning={msg.reasoningMd} />
+
+            <AiMarkdownView
+              content={msg.contentMd}
+              isPdf={isPdf}
+              onJumpToPage={onJumpToPage}
+            />
+
+            <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleAppendMessageToNote(msg)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-violet-200 bg-violet-50 text-[10.5px] font-medium text-violet-700 hover:bg-violet-100 transition"
+              >
+                <FilePlus2 className="w-3 h-3" />
+                追加到笔记
+              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onCopyText(msg.contentMd)}
+                  title="复制 Markdown 内容"
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 text-[10.5px] text-slate-600 hover:border-violet-300 hover:text-violet-700 transition"
+                >
+                  <Copy className="w-3 h-3" />
+                  复制
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteMessage(msg.id)}
+                  title="删除此条回复"
+                  className="p-1 rounded text-slate-400 hover:text-rose-600 transition"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ),
+      )}
+
+      {activeStream && activeStream.paperId === paper.id && (
+        <>
+          <div className="flex justify-end">
+            <div className="max-w-[90%] rounded-xl rounded-tr-sm bg-violet-600 text-white px-3 py-2 text-xs leading-relaxed shadow-xs">
+              {activeStream.promptPreset && (
+                <div className="text-[10px] font-semibold text-violet-200 mb-0.5">
+                  模板：{activeStream.promptPreset}
+                </div>
+              )}
+              <div className="whitespace-pre-wrap">{activeStream.userPrompt}</div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-violet-200 bg-violet-50/20 p-3 space-y-2">
+            <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-violet-700">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>{activeProfile?.model || 'AI'} 正在生成...</span>
+            </div>
+            {streamingDisplay && (
+              <>
+                <ReasoningFoldout reasoning={streamingDisplay.reasoningMd} defaultOpen />
+                {streamingDisplay.contentMd && (
+                  <AiMarkdownView
+                    content={streamingDisplay.contentMd}
+                    isPdf={isPdf}
+                    onJumpToPage={onJumpToPage}
+                  />
+                )}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col h-full bg-white">
       {/* Top API Source Switcher */}
@@ -555,83 +718,68 @@ export function AiAnalysisPanel({
 
       {/* Main Message Area */}
       <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3">
-        {!hasProfiles ? (
-          <div className="space-y-3 mt-1">
-            <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3.5 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <Bot className="w-5 h-5 text-violet-600 shrink-0" />
-                <div>
-                  <div className="text-xs font-semibold text-slate-800">方式一：内置 API 流式分析（推荐）</div>
-                  <div className="text-[10.5px] text-slate-500">支持免费官方 API 与本机 Ollama</div>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-600 leading-relaxed">
-                设置页已内置 <strong className="text-emerald-700">智谱 GLM-4-Flash（免费）</strong>、<strong className="text-emerald-700">硅基流动（免费模型）</strong> 与 <strong className="text-emerald-700">Ollama 本地</strong> 预设，粘贴一串 Key 即可直接在栏内流式分析、点 `[P.x]` 跳页并一键存入笔记。
-              </p>
-              <button
-                type="button"
-                onClick={onOpenLlmSettings}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 text-xs font-medium text-white hover:bg-violet-700 transition"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                去配置 API 源（含免费预设引导）
-              </button>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
-              <div className="flex items-center gap-2">
-                <ClipboardCopy className="w-4 h-4 text-slate-600 shrink-0" />
-                <div>
-                  <div className="text-xs font-semibold text-slate-800">方式二：免配置 · 配合免费网页版 AI</div>
-                  <div className="text-[10.5px] text-slate-500">无需 API Key，一键复制正文去网页提问</div>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <label className="block text-[10.5px] text-slate-500">选择要带入的精读模板：</label>
-                <select
-                  value={webPresetId}
-                  onChange={(e) => setWebPresetId(e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-violet-500"
-                >
-                  {ANALYSIS_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}（{p.shortDesc}）
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <button
-                type="button"
-                disabled={copyingWebPrompt}
-                onClick={() => void handleCopyForWebAi(webPresetId)}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:border-violet-300 hover:text-violet-700 disabled:opacity-55 transition"
-              >
-                {copyingWebPrompt ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ClipboardCopy className="w-3.5 h-3.5" />
-                )}
-                {copyingWebPrompt ? '正在提取正文并复制...' : '一键复制「模板 + 论文全文」'}
-              </button>
-              <div className="space-y-1 pt-0.5">
-                <div className="text-[10px] text-slate-400">或点击下方按钮自动复制并直达网页（粘贴 Ctrl+V 即可）：</div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {WEB_AI_TARGETS.map((target) => (
-                    <button
-                      key={target.label}
-                      type="button"
-                      disabled={copyingWebPrompt}
-                      onClick={() => void handleCopyForWebAi(webPresetId, target.url, target.label)}
-                      className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] text-slate-600 hover:border-violet-300 hover:text-violet-700 disabled:opacity-50 transition"
-                    >
-                      <span>{target.label}</span>
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+        {loadingHistory && messages.length === 0 ? (
+          <div className="py-6 flex items-center justify-center gap-1.5 text-xs text-slate-400">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            正在加载分析记录...
           </div>
+        ) : !hasProfiles ? (
+          messages.length === 0 ? (
+            <div className="space-y-3 mt-1">
+              <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3.5 space-y-2.5">
+                <div className="flex items-center gap-2">
+                  <Bot className="w-5 h-5 text-violet-600 shrink-0" />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-800">方式一：内置 API 流式分析（推荐）</div>
+                    <div className="text-[10.5px] text-slate-500">支持免费官方 API 与本机 Ollama</div>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  设置页已内置 <strong className="text-emerald-700">智谱 GLM-4-Flash（免费）</strong>、<strong className="text-emerald-700">硅基流动（免费模型）</strong> 与 <strong className="text-emerald-700">Ollama 本地</strong> 预设，粘贴一串 Key 即可直接在栏内流式分析、点 `[P.x]` 跳页并一键存入笔记。
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenLlmSettings}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 text-xs font-medium text-white hover:bg-violet-700 transition"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                  去配置 API 源（含免费预设引导）
+                </button>
+              </div>
+
+              {renderWebAiCard()}
+            </div>
+          ) : (
+            <>
+              <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 space-y-2">
+                <div className="text-[11px] text-amber-900 leading-relaxed">
+                  已加载 <strong className="tabular-nums">{messages.length}</strong> 条同步历史记录（本机尚未配置 API 源，仅密钥不同步；可正常浏览、跳页或存笔记，继续提问需先在本机配置源）。
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onOpenLlmSettings}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-violet-600 text-[11px] font-medium text-white hover:bg-violet-700 transition"
+                  >
+                    <Settings className="w-3 h-3" />
+                    去配置 API 源
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNoProfileWebGuide((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-600 hover:border-violet-300 hover:text-violet-700 transition"
+                  >
+                    <ClipboardCopy className="w-3 h-3" />
+                    {showNoProfileWebGuide ? '收起网页 AI' : '网页 AI 方式'}
+                  </button>
+                </div>
+              </div>
+
+              {showNoProfileWebGuide && renderWebAiCard()}
+
+              {renderMessageList()}
+            </>
+          )
         ) : (
           <>
             {/* Quick 1-click Analysis Templates */}
@@ -683,115 +831,7 @@ export function AiAnalysisPanel({
               </div>
             </div>
 
-            {loadingHistory && messages.length === 0 ? (
-              <div className="py-6 flex items-center justify-center gap-1.5 text-xs text-slate-400">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                正在加载分析记录...
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {messages.map((msg) =>
-                  msg.role === 'user' ? (
-                    <div key={msg.id} className="flex justify-end">
-                      <div className="max-w-[90%] rounded-xl rounded-tr-sm bg-violet-600 text-white px-3 py-2 text-xs leading-relaxed shadow-xs">
-                        {msg.promptPreset && (
-                          <div className="text-[10px] font-semibold text-violet-200 mb-0.5">
-                            模板：{msg.promptPreset}
-                          </div>
-                        )}
-                        <div className="whitespace-pre-wrap select-text">{msg.contentMd}</div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div
-                      key={msg.id}
-                      className="rounded-xl border border-slate-200 bg-white p-3 shadow-xs space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400">
-                        <span className="font-mono truncate">{msg.modelLabel || 'AI 助手'}</span>
-                        {msg.promptPreset && (
-                          <span className="rounded bg-violet-50 text-violet-700 px-1.5 py-0.2 font-medium shrink-0">
-                            {msg.promptPreset}
-                          </span>
-                        )}
-                      </div>
-
-                      <ReasoningFoldout reasoning={msg.reasoningMd} />
-
-                      <AiMarkdownView
-                        content={msg.contentMd}
-                        isPdf={isPdf}
-                        onJumpToPage={onJumpToPage}
-                      />
-
-                      <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => void handleAppendMessageToNote(msg)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-violet-200 bg-violet-50 text-[10.5px] font-medium text-violet-700 hover:bg-violet-100 transition"
-                        >
-                          <FilePlus2 className="w-3 h-3" />
-                          追加到笔记
-                        </button>
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onCopyText(msg.contentMd)}
-                            title="复制 Markdown 内容"
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 text-[10.5px] text-slate-600 hover:border-violet-300 hover:text-violet-700 transition"
-                          >
-                            <Copy className="w-3 h-3" />
-                            复制
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteMessage(msg.id)}
-                            title="删除此条回复"
-                            className="p-1 rounded text-slate-400 hover:text-rose-600 transition"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ),
-                )}
-
-                {activeStream && activeStream.paperId === paper.id && (
-                  <>
-                    <div className="flex justify-end">
-                      <div className="max-w-[90%] rounded-xl rounded-tr-sm bg-violet-600 text-white px-3 py-2 text-xs leading-relaxed shadow-xs">
-                        {activeStream.promptPreset && (
-                          <div className="text-[10px] font-semibold text-violet-200 mb-0.5">
-                            模板：{activeStream.promptPreset}
-                          </div>
-                        )}
-                        <div className="whitespace-pre-wrap">{activeStream.userPrompt}</div>
-                      </div>
-                    </div>
-
-                    <div className="rounded-xl border border-violet-200 bg-violet-50/20 p-3 space-y-2">
-                      <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-violet-700">
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                        <span>{activeProfile?.model || 'AI'} 正在生成...</span>
-                      </div>
-                      {streamingDisplay && (
-                        <>
-                          <ReasoningFoldout reasoning={streamingDisplay.reasoningMd} defaultOpen />
-                          {streamingDisplay.contentMd && (
-                            <AiMarkdownView
-                              content={streamingDisplay.contentMd}
-                              isPdf={isPdf}
-                              onJumpToPage={onJumpToPage}
-                            />
-                          )}
-                        </>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
+            {renderMessageList()}
 
             {extracting && (
               <div className="rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 flex items-center gap-2 text-xs text-violet-800">

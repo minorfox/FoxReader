@@ -11,6 +11,7 @@ import type {
   Folder,
   ImportPdfItemResult,
   LibraryOverview,
+  MovePapersResult,
   NormalizedRect,
   Paper,
   PaperAiMessage,
@@ -1166,6 +1167,38 @@ export class FoxReaderDatabase {
 
   public movePaperToFolder(paperId: string, folderId: string | null): Paper {
     return this.updatePaperMetadata(paperId, { folderId });
+  }
+
+  public movePapersToFolder(paperIds: string[], folderId: string | null): MovePapersResult {
+    const uniqueIds = Array.from(
+      new Set(
+        paperIds
+          .map((id) => (typeof id === 'string' ? id.trim() : ''))
+          .filter((id) => id.length > 0),
+      ),
+    );
+    if (uniqueIds.length === 0) {
+      return { movedCount: 0 };
+    }
+
+    if (folderId !== null) {
+      const folder = this.db.prepare('SELECT id FROM folders WHERE id = ?').get(folderId);
+      if (!folder) {
+        throw new Error('Target folder does not exist.');
+      }
+    }
+
+    const now = Date.now();
+    let movedCount = 0;
+    this.runInTransaction(() => {
+      const stmt = this.db.prepare('UPDATE papers SET folder_id = ?, updated_at = ? WHERE id = ?');
+      for (const id of uniqueIds) {
+        const res = stmt.run(folderId, now, id);
+        movedCount += Number(res.changes ?? 0);
+      }
+    });
+
+    return { movedCount };
   }
 
   public updatePaperProgress(

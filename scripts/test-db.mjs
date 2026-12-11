@@ -238,6 +238,25 @@ async function main() {
     assert.equal(fs.existsSync(pathA), true);
     assert.equal(fs.existsSync(pathB), true);
 
+    const batchMoveFolder = db.createFolder('BatchMoveTarget', null);
+    assert.deepEqual(db.movePapersToFolder([], batchMoveFolder.id), { movedCount: 0 });
+    assert.throws(
+      () => db.movePapersToFolder([resA.paper.id], 'missing-folder-id'),
+      /Target folder does not exist/,
+    );
+    const batchMoveToFolder = db.movePapersToFolder(
+      [resA.paper.id, resB.paper.id, resA.paper.id, 'non-existent-id'],
+      batchMoveFolder.id,
+    );
+    assert.equal(batchMoveToFolder.movedCount, 2);
+    assert.equal(db.getPaperById(resA.paper.id).folderId, batchMoveFolder.id);
+    assert.equal(db.getPaperById(resB.paper.id).folderId, batchMoveFolder.id);
+    const batchMoveToUnclassified = db.movePapersToFolder([resA.paper.id, resB.paper.id], null);
+    assert.equal(batchMoveToUnclassified.movedCount, 2);
+    assert.equal(db.getPaperById(resA.paper.id).folderId, null);
+    assert.equal(db.getPaperById(resB.paper.id).folderId, null);
+    db.deleteFolder(batchMoveFolder.id);
+
     const batchDel = await db.deletePapers([resA.paper.id, resB.paper.id, 'non-existent-id'], dataDir);
     assert.equal(batchDel.deletedCount, 2);
     assert.equal(db.getPaperById(resA.paper.id), null);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckSquare,
@@ -7,6 +7,7 @@ import {
   CornerLeftUp,
   Download,
   Folder as FolderIcon,
+  FolderInput,
   FolderPlus,
   FileUp,
   Inbox,
@@ -74,6 +75,20 @@ function buildFolderTree(folders: Folder[]): FolderNode[] {
   return roots;
 }
 
+function flattenFolderTree(
+  nodes: FolderNode[],
+  depth = 0,
+): Array<{ folder: FolderNode; depth: number }> {
+  const result: Array<{ folder: FolderNode; depth: number }> = [];
+  for (const node of nodes) {
+    result.push({ folder: node, depth });
+    if (node.children.length > 0) {
+      result.push(...flattenFolderTree(node.children, depth + 1));
+    }
+  }
+  return result;
+}
+
 interface LeftSidebarProps {
   folders: Folder[];
   folderCounts: Record<string, number>;
@@ -101,6 +116,7 @@ interface LeftSidebarProps {
   onMoveFolder: (id: string, parentId: string | null) => Promise<void>;
   onRequestDeleteFolder: (folder: Folder) => void;
   onMovePaperToFolder: (paperId: string, folderId: string | null) => Promise<void>;
+  onMovePapersToFolder: (paperIds: string[], folderId: string | null, onDone: () => void) => Promise<void>;
   onEditPaper: (paper: Paper) => void;
   onCopyPaperBibtex: (paper: Paper) => void;
   onRequestDeletePaper: (paper: Paper) => void;
@@ -137,6 +153,7 @@ export function LeftSidebar({
   onMoveFolder,
   onRequestDeleteFolder,
   onMovePaperToFolder,
+  onMovePapersToFolder,
   onEditPaper,
   onCopyPaperBibtex,
   onRequestDeletePaper,
@@ -155,9 +172,14 @@ export function LeftSidebar({
 
   const [batchMode, setBatchMode] = useState(false);
   const [batchSelectedIds, setBatchSelectedIds] = useState<Set<string>>(() => new Set());
+  const [batchMoveOpen, setBatchMoveOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<{ paper: Paper; x: number; y: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const lastBatchIdxRef = useRef<number | null>(null);
   const submittingCreateRef = useRef(false);
   const submittingRenameRef = useRef(false);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const batchMoveRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const visibleIds = new Set(papers.map((p) => p.id));
@@ -197,9 +219,53 @@ export function LeftSidebar({
 
   const exitBatchMode = () => {
     setBatchMode(false);
+    setBatchMoveOpen(false);
     setBatchSelectedIds(new Set());
     lastBatchIdxRef.current = null;
   };
+
+  useLayoutEffect(() => {
+    if (!contextMenu) return;
+    const el = contextMenuRef.current;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = el?.offsetWidth || 224;
+    const height = el?.offsetHeight || 280;
+    const left = Math.max(8, Math.min(contextMenu.x, vw - width - 8));
+    const top = Math.max(8, Math.min(contextMenu.y, vh - height - 8));
+    setMenuPos({ left, top });
+  }, [contextMenu]);
+
+  useEffect(() => {
+    if (!contextMenu && !batchMoveOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (contextMenu && contextMenuRef.current && !contextMenuRef.current.contains(target)) {
+        setContextMenu(null);
+      }
+      if (batchMoveOpen && batchMoveRef.current && !batchMoveRef.current.contains(target)) {
+        setBatchMoveOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setContextMenu(null);
+        setBatchMoveOpen(false);
+      }
+    };
+    const onResize = () => {
+      setContextMenu(null);
+      setBatchMoveOpen(false);
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResize);
+    };
+  }, [contextMenu, batchMoveOpen]);
 
   const toggleBatchSelect = (paperId: string, idx: number, shiftKey: boolean) => {
     setBatchSelectedIds((prev) => {
@@ -227,6 +293,7 @@ export function LeftSidebar({
   );
 
   const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+  const flatFolders = useMemo(() => flattenFolderTree(folderTree), [folderTree]);
   const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
 
   const isFolderDescendantOrSelf = (ancestorId: string, candidateId: string): boolean => {
@@ -745,8 +812,12 @@ export function LeftSidebar({
         {papers.length > 0 && (
           <button
             type="button"
-            title={batchMode ? '退出批量管理' : '批量选择论文（导出 BibTeX / 删除）'}
-            onClick={() => (batchMode ? exitBatchMode() : setBatchMode(true))}
+            title={batchMode ? '退出批量管理' : '批量选择论文（移动到文件夹 / 导出 BibTeX / 删除）'}
+            onClick={() => {
+              setContextMenu(null);
+              if (batchMode) exitBatchMode();
+              else setBatchMode(true);
+            }}
             className={`px-2 py-1 rounded text-[11px] font-medium transition shrink-0 ${
               batchMode
                 ? 'bg-violet-600 text-white'
@@ -760,7 +831,7 @@ export function LeftSidebar({
 
       {/* Batch Action Bar */}
       {batchMode && papers.length > 0 && (
-        <div className="px-2.5 py-1.5 border-b border-violet-200 bg-violet-50/80 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-2.5 py-1.5 border-b border-violet-200 bg-violet-50/80 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -779,7 +850,61 @@ export function LeftSidebar({
             )}
             <span>全选 ({selectedBatchPapers.length}/{papers.length})</span>
           </button>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            <div ref={batchMoveRef} className="relative">
+              <button
+                type="button"
+                disabled={selectedBatchPapers.length === 0}
+                onClick={() => setBatchMoveOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-violet-300 bg-white hover:bg-violet-50 disabled:opacity-40 text-violet-800 text-[11px] font-medium transition"
+              >
+                <FolderInput className="w-3 h-3" />
+                移动
+              </button>
+              {batchMoveOpen && (
+                <div className="absolute left-0 top-full mt-1 w-48 rounded-lg border border-slate-200 bg-white shadow-lg py-1 z-50">
+                  <div className="px-2.5 py-1 text-[10px] font-medium text-slate-400 border-b border-slate-100">
+                    将 {selectedBatchPapers.length} 篇移至：
+                  </div>
+                  <div className="max-h-56 overflow-y-auto py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBatchMoveOpen(false);
+                        void onMovePapersToFolder(
+                          selectedBatchPapers.map((p) => p.id),
+                          null,
+                          exitBatchMode,
+                        );
+                      }}
+                      className="w-full px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-violet-50 hover:text-violet-800 flex items-center gap-1.5 transition"
+                    >
+                      <Inbox className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="truncate">未分类</span>
+                    </button>
+                    {flatFolders.map(({ folder, depth }) => (
+                      <button
+                        key={folder.id}
+                        type="button"
+                        style={{ paddingLeft: `${10 + Math.min(depth, 4) * 12}px` }}
+                        onClick={() => {
+                          setBatchMoveOpen(false);
+                          void onMovePapersToFolder(
+                            selectedBatchPapers.map((p) => p.id),
+                            folder.id,
+                            exitBatchMode,
+                          );
+                        }}
+                        className="w-full pr-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-violet-50 hover:text-violet-800 flex items-center gap-1.5 transition"
+                      >
+                        <FolderIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">{folder.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               disabled={selectedBatchPapers.length === 0}
@@ -810,7 +935,12 @@ export function LeftSidebar({
       )}
 
       {/* Paper List */}
-      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+      <div
+        onScroll={() => {
+          if (contextMenu) setContextMenu(null);
+        }}
+        className="flex-1 overflow-y-auto p-2 space-y-1"
+      >
         {papers.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8 text-slate-400">
             <p className="text-xs leading-relaxed">
@@ -831,6 +961,12 @@ export function LeftSidebar({
                   if (batchMode) return;
                   e.dataTransfer.setData('application/x-foxreader-paper-id', paper.id);
                   e.dataTransfer.effectAllowed = 'move';
+                }}
+                onContextMenu={(e) => {
+                  if (batchMode) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu({ paper, x: e.clientX, y: e.clientY });
                 }}
                 onClick={(e) => {
                   if (batchMode) {
@@ -871,6 +1007,18 @@ export function LeftSidebar({
                   </div>
                   {!batchMode && (
                     <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        title="移动到文件夹"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          setContextMenu({ paper, x: rect.left, y: rect.bottom + 4 });
+                        }}
+                        className="p-1 rounded hover:bg-slate-200/80 text-slate-500 hover:text-violet-700"
+                      >
+                        <FolderInput className="w-3 h-3" />
+                      </button>
                       <button
                         type="button"
                         title="复制 BibTeX 引用"
@@ -954,6 +1102,116 @@ export function LeftSidebar({
           })
         )}
       </div>
+
+      {/* Paper Context Menu */}
+      {contextMenu && (
+        <div
+          ref={contextMenuRef}
+          role="menu"
+          style={{ left: `${menuPos.left}px`, top: `${menuPos.top}px` }}
+          className="fixed z-50 w-56 rounded-xl border border-slate-200 bg-white shadow-xl py-1.5 text-xs select-none"
+        >
+          <div className="px-3 py-1 text-[11px] font-semibold text-slate-700 truncate border-b border-slate-100">
+            {contextMenu.paper.title}
+          </div>
+          <div className="px-3 pt-1.5 pb-0.5 text-[10px] font-medium text-slate-400">
+            移动到文件夹
+          </div>
+          <div className="max-h-52 overflow-y-auto py-0.5">
+            {(() => {
+              const currentFolderId = contextMenu.paper.folderId;
+              return (
+                <>
+                  <button
+                    type="button"
+                    disabled={currentFolderId === null}
+                    onClick={() => {
+                      const targetPaper = contextMenu.paper;
+                      setContextMenu(null);
+                      void onMovePaperToFolder(targetPaper.id, null);
+                    }}
+                    className={`w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 transition ${
+                      currentFolderId === null
+                        ? 'text-violet-700 bg-violet-50/70 font-medium cursor-default'
+                        : 'text-slate-700 hover:bg-violet-50 hover:text-violet-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <Inbox className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                      <span className="truncate">未分类</span>
+                    </span>
+                    {currentFolderId === null && <Check className="w-3.5 h-3.5 text-violet-600 shrink-0" />}
+                  </button>
+                  {flatFolders.map(({ folder, depth }) => {
+                    const isCurrent = currentFolderId === folder.id;
+                    return (
+                      <button
+                        key={folder.id}
+                        type="button"
+                        disabled={isCurrent}
+                        style={{ paddingLeft: `${12 + Math.min(depth, 4) * 12}px` }}
+                        onClick={() => {
+                          const targetPaper = contextMenu.paper;
+                          setContextMenu(null);
+                          void onMovePaperToFolder(targetPaper.id, folder.id);
+                        }}
+                        className={`w-full pr-3 py-1.5 text-left flex items-center justify-between gap-2 transition ${
+                          isCurrent
+                            ? 'text-violet-700 bg-violet-50/70 font-medium cursor-default'
+                            : 'text-slate-700 hover:bg-violet-50 hover:text-violet-800'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <FolderIcon className="w-3.5 h-3.5 shrink-0 text-slate-400" />
+                          <span className="truncate">{folder.name}</span>
+                        </span>
+                        {isCurrent && <Check className="w-3.5 h-3.5 text-violet-600 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </>
+              );
+            })()}
+          </div>
+          <div className="my-1 border-t border-slate-100" />
+          <button
+            type="button"
+            onClick={() => {
+              const targetPaper = contextMenu.paper;
+              setContextMenu(null);
+              onEditPaper(targetPaper);
+            }}
+            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition"
+          >
+            <Pencil className="w-3.5 h-3.5 text-slate-400" />
+            <span>编辑元数据与标签</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const targetPaper = contextMenu.paper;
+              setContextMenu(null);
+              onCopyPaperBibtex(targetPaper);
+            }}
+            className="w-full px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50 flex items-center gap-2 transition"
+          >
+            <Quote className="w-3.5 h-3.5 text-slate-400" />
+            <span>复制 BibTeX 引用</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const targetPaper = contextMenu.paper;
+              setContextMenu(null);
+              onRequestDeletePaper(targetPaper);
+            }}
+            className="w-full px-3 py-1.5 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2 transition"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>删除论文</span>
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

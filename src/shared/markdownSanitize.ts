@@ -52,7 +52,7 @@ export const ALLOWED_INLINE_STYLE_PROPERTIES = new Set<string>([
 ]);
 
 const DANGEROUS_STYLE_VALUE_RE =
-  /(url\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|data\s*:|@import|\/\*|\*\/|\\|<|>|\{|\})/i;
+  /(url\s*\(|image-set\s*\(|-webkit-image-set\s*\(|cross-fade\s*\(|\bsrc\s*\(|expression\s*\(|javascript\s*:|vbscript\s*:|data\s*:|@import|\/\*|\*\/|\\|<|>|\{|\})/i;
 
 /**
  * Filter inline CSS declarations down to an explicit visual/layout allowlist so

@@ -942,6 +942,10 @@ function registerIpcHandlers(): void {
     database.movePaperToFolder(paperId, folderId),
   );
 
+  ipcMain.handle('papers:moveManyToFolder', (_event, paperIds: string[], folderId: string | null) =>
+    database.movePapersToFolder(Array.isArray(paperIds) ? paperIds : [], folderId),
+  );
+
   ipcMain.handle(
     'papers:updateProgress',
     (_event, paperId: string, lastPage: number, lastZoom: number, lastScrollRatio?: number) => {

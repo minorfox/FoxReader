@@ -99,6 +99,8 @@ const api: FoxReaderApi = {
     ipcRenderer.invoke('papers:exportBibtex', paperIds, defaultFileName),
   movePaperToFolder: (paperId: string, folderId: string | null) =>
     ipcRenderer.invoke('papers:moveToFolder', paperId, folderId),
+  movePapersToFolder: (paperIds: string[], folderId: string | null) =>
+    ipcRenderer.invoke('papers:moveManyToFolder', paperIds, folderId),
   updatePaperProgress: (
     paperId: string,
     lastPage: number,

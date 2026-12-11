@@ -323,6 +323,10 @@ export interface DeletePapersResult {
   deletedCount: number;
 }
 
+export interface MovePapersResult {
+  movedCount: number;
+}
+
 export interface EnrichPaperOnlineInput {
   titleHint: string;
   doiHint?: string;
@@ -441,6 +445,7 @@ export interface FoxReaderApi {
   relinkPaperFile: (paperId: string) => Promise<RelinkPaperFileResult>;
   exportBibtex: (paperIds: string[], defaultFileName?: string) => Promise<ExportBibtexResult>;
   movePaperToFolder: (paperId: string, folderId: string | null) => Promise<Paper>;
+  movePapersToFolder: (paperIds: string[], folderId: string | null) => Promise<MovePapersResult>;
   updatePaperProgress: (
     paperId: string,
     lastPage: number,

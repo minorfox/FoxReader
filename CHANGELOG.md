@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-12
+
+### Added
+
+- Added a paper right-click context menu (`onContextMenu`) and hover「移动到文件夹」quick-action button in `LeftSidebar` supporting 1-click moves into nested folders or「未分类」, plus metadata edit, BibTeX copy, and delete shortcuts with viewport-clamped positioning.
+- Added a batch mode「移动」dropdown in `LeftSidebar` backed by transactional `movePapersToFolder` (`papers:moveManyToFolder` IPC) so multiple selected papers can be filed into a folder in one step.
+
+### Fixed
+
+- Fixed synced AI analysis conversations and summaries (`paper_ai_messages` in `FoxReaderData/library.db`) being hidden behind the onboarding screen on devices without a local LLM API profile; synced history now renders with a compact local-API notice while keeping `[P.x]` jumps, copy, append-to-note, and delete working.
+- Hardened Markdown inline CSS sanitization (`DANGEROUS_STYLE_VALUE_RE` in `src/shared/markdownSanitize.ts`) to also block `image-set()`, `-webkit-image-set()`, `cross-fade()`, and `src()`.
+
 ## [0.5.4] - 2026-12-09
 
 ### Fixed
