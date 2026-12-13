@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS } from '../lib/markdownPipeline';
+import { normalizeRichMarkdown } from '../../shared/markdownNormalize';
 import {
   BookMarked,
   BookOpen,
@@ -322,7 +323,10 @@ function PaperNoteEditor({
   const draftRef = useRef(note?.contentMd ?? '');
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const previewMarkdown = useMemo(() => transformNotePageLinks(draft), [draft]);
+  const previewMarkdown = useMemo(
+    () => transformNotePageLinks(normalizeRichMarkdown(draft)),
+    [draft],
+  );
 
   useEffect(() => {
     const incoming = note?.contentMd ?? '';

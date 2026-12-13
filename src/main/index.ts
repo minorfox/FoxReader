@@ -29,6 +29,7 @@ import {
   extractExecutableFromWindowsCommand,
   normalizeAllowedExternalUrl,
 } from '../shared/llmUrl.js';
+import { unwrapOuterMarkdownFence } from '../shared/markdownNormalize.js';
 import type {
   AppMenuAction,
   CreateAnnotationInput,
@@ -1143,13 +1144,14 @@ function registerIpcHandlers(): void {
 
         if (res.aborted) {
           const parsed = extractThinkBlocks(accContent, accReasoning);
-          const hasAnyContent = parsed.contentMd.length > 0 || parsed.reasoningMd.length > 0;
+          const cleanedAborted = unwrapOuterMarkdownFence(parsed.contentMd).trim();
+          const hasAnyContent = cleanedAborted.length > 0 || parsed.reasoningMd.length > 0;
           const assistantMessage = hasAnyContent
             ? database.appendPaperAiMessage({
                 paperId: paper.id,
                 role: 'assistant',
-                contentMd: parsed.contentMd
-                  ? `${parsed.contentMd}\n\n*[已手动停止生成]*`
+                contentMd: cleanedAborted
+                  ? `${cleanedAborted}\n\n*[已手动停止生成]*`
                   : '*[已手动停止生成]*',
                 reasoningMd: parsed.reasoningMd,
                 modelLabel: `${creds.profile.name} · ${creds.profile.model}`,
@@ -1167,7 +1169,8 @@ function registerIpcHandlers(): void {
         }
 
         const parsed = extractThinkBlocks(res.content || accContent, res.reasoning || accReasoning);
-        const finalContent = parsed.contentMd || '*(模型未返回有效文本内容)*';
+        const unwrappedContent = unwrapOuterMarkdownFence(parsed.contentMd).trim();
+        const finalContent = unwrappedContent || '*(模型未返回有效文本内容)*';
         const assistantMessage = database.appendPaperAiMessage({
           paperId: paper.id,
           role: 'assistant',

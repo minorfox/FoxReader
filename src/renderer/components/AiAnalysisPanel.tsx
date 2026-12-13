@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { extractThinkBlocks } from '../../shared/llmUrl';
+import { normalizeRichMarkdown, unwrapOuterMarkdownFence } from '../../shared/markdownNormalize';
 import type {
   LlmSettingsState,
   LlmStreamEvent,
@@ -79,10 +80,11 @@ function buildClipboardAnalysisPrompt(
 ): string {
   const pageRule =
     paper.fileType !== 'md'
-      ? '引用依据时请用精确的单页标记 [P.x]（例如 [P.2] [P.5]）标注页码，以便我贴回 FoxReader 笔记后直接点击跳转。'
+      ? '引用依据时请用精确的单页标记 [P.x]（例如 [P.2] [P.5]）注明页码，以便我贴回 FoxReader 笔记后直接点击跳转。'
       : '请结合对应小节上下文准确分析。';
   return [
     '你是一位严谨的科研论文精读助手，请使用简体中文回答（专业术语、模型名、数据集名与缩写保留英文），并结合下方提供的论文内容完成分析。',
+    '排版约定：行内公式用 `$...$`（勿在行内使用 `\\tag{}`）；独立或带编号的公式请换行写成独占三行的 `$$\\n...\\n$$`，勿使用 `\\[...\\]`、`\\(...\\)` 或单行 `$$...$$`。',
     pageRule,
     '',
     `【分析任务】\n${presetPrompt}`,
@@ -128,10 +130,10 @@ function AiMarkdownView({
   isPdf: boolean;
   onJumpToPage: (pageNumber: number) => void;
 }) {
-  const transformed = useMemo(
-    () => (isPdf ? transformNotePageLinks(content) : content),
-    [content, isPdf],
-  );
+  const transformed = useMemo(() => {
+    const normalized = normalizeRichMarkdown(content, { unwrapOuterMarkdownFence: true });
+    return isPdf ? transformNotePageLinks(normalized) : normalized;
+  }, [content, isPdf]);
 
   return (
     <div className="fox-markdown select-text">
@@ -470,7 +472,8 @@ export function AiAnalysisPanel({
   const handleAppendMessageToNote = async (msg: PaperAiMessage) => {
     try {
       const heading = msg.promptPreset ? `## AI ${msg.promptPreset}` : '## AI 论文分析记录';
-      const payload = `${heading}\n\n${msg.contentMd.trim()}`;
+      const cleaned = unwrapOuterMarkdownFence(msg.contentMd).trim();
+      const payload = `${heading}\n\n${cleaned}`;
       await onAppendToNote(paper.id, payload);
     } catch (err) {
       onErrorToast(err instanceof Error ? err.message : '写入整篇笔记失败');
@@ -615,7 +618,7 @@ export function AiAnalysisPanel({
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  onClick={() => onCopyText(msg.contentMd)}
+                  onClick={() => onCopyText(unwrapOuterMarkdownFence(msg.contentMd))}
                   title="复制 Markdown 内容"
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 text-[10.5px] text-slate-600 hover:border-violet-300 hover:text-violet-700 transition"
                 >

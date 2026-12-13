@@ -198,7 +198,13 @@
 }
 .fox-markdown .katex-display {
   overflow-x: auto;
-  padding: 0.35rem 0;
+  overflow-y: hidden;
+  padding: 0.35rem 0.15rem;
+}
+.fox-markdown .katex-display > .katex > .katex-html > .tag {
+  position: static;
+  display: inline-block;
+  margin-left: 0.75em;
 }
 
 /* Full-page Markdown document reader typography */

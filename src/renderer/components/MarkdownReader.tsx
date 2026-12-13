@@ -21,6 +21,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { Paper, PaperFileStatus, PaperStatus, TranslateTextResult } from '../../shared/types';
+import { normalizeRichMarkdown } from '../../shared/markdownNormalize';
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS } from '../lib/markdownPipeline';
 import { DocumentLoadErrorCard } from './DocumentLoadErrorCard';
 
@@ -330,7 +331,10 @@ export function MarkdownReader({
     };
   }, [paper.id, loading, loadError, rawContent]);
 
-  const bodyMarkdown = useMemo(() => stripYamlFrontmatter(rawContent), [rawContent]);
+  const bodyMarkdown = useMemo(
+    () => normalizeRichMarkdown(stripYamlFrontmatter(rawContent)),
+    [rawContent],
+  );
 
   const markReadIfAtBottom = useCallback(() => {
     if (

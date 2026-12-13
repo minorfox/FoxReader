@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-13
+
+### Fixed
+
+- Fixed LLM-generated Markdown and LaTeX display equations failing to render (showing red `#cc0000` KaTeX errors or raw syntax) when equations are emitted on a single `$$ ... \tag{2} $$` line, with attached lines (`$$\begin{aligned}...\end{aligned}$$`), multiple formulas on the same line, `\[...\]` / `\(...\)` LaTeX delimiters, bare `equation`/`align`/`gather`/`multline` environments, or CJK punctuation-adjacent `**...**` bold emphasis (including expressions containing `<` comparison operators), via `normalizeRichMarkdown` in [markdownNormalize.ts](src/shared/markdownNormalize.ts).
+- Fixed outer ```` ```markdown ... ``` ```` wrappers emitted by LLMs breaking formula and `[P.x]` rendering when appended to「整篇笔记」or copied (`unwrapOuterMarkdownFence` applied at stream persistence, append-to-note, copy, and live preview).
+- Fixed narrow right-sidebar KaTeX equation tag positioning (`.fox-markdown .katex-display > .katex > .katex-html > .tag`) so equation numbers `(2)`, `(3)` flow cleanly without overlapping formula content.
+
+### Improved
+
+- Updated `buildPaperSystemPrompt` in `src/main/llmCore.ts` and clipboard prompts in `AiAnalysisPanel.tsx` to instruct LLMs to emit multi-line `$$\n...\n$$` display blocks and standard `$...$` inline math.
+
 ## [0.5.5] - 2026-12-12
 
 ### Added
