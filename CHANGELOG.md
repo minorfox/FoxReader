@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-23
+
+### Added
+
+- Added `Ctrl + 滚轮` (`Cmd + 滚轮` / trackpad pinch) zoom in and out support across both `PdfReader` (`25%–300%`, `±10%` per wheel step) and `MarkdownReader` (`75%–200%`, `±10%` per wheel step) using native non-passive wheel listeners so whole-window Chromium zoom is blocked.
+- Added `Ctrl/Cmd + =` / `+`, `Ctrl/Cmd + -`, and `Ctrl/Cmd + 0` (reset `100%`) keyboard zoom shortcuts with editable-target guards (`<input>`, `<textarea>`, `<select>`, `contentEditable`), plus cursor-anchored scroll preservation for PDFs and scroll-ratio preservation for Markdown documents.
+- Added `scripts/test-zoom.mjs` (`npm run test:zoom`) and wired it into `AGENTS.md` and `.github/workflows/release.yml`.
+
+### Fixed
+
+- Fixed Markdown document scaling having no visual effect on rendered text by changing `.fox-markdown-doc` font sizing from root-relative `0.96rem` to parent-relative `0.96em` in `src/renderer/index.css` (and raised Markdown zoom upper bound from `160%` to `200%`).
+- Fixed `PdfReader` and `MarkdownReader` zoom-anchor/ratio restoration guards (`pendingZoomAnchorRef`, `pendingZoomRatioRef`, `isRestoringRef`, `fitWidthRef`) so boundary `Ctrl+Wheel` events never leave stale scroll positions, `fitWidth` exits cleanly on wheel/toolbar zoom, and explicit zoom changes always persist to SQLite.
+- Removed macOS View menu `resetZoom` / `zoomIn` / `zoomOut` roles so `Cmd+0` / `Cmd+=` / `Cmd+-` reach the reader directly.
+
 ## [0.5.6] - 2026-12-13
 
 ### Fixed

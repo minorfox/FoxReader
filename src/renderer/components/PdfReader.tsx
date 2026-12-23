@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import {
   ArrowUpDown,
@@ -39,6 +39,12 @@ import {
   type PaperStatus,
   type TranslateTextResult,
 } from '../../shared/types';
+import {
+  clampPdfZoom,
+  isEditableShortcutTarget,
+  PDF_WHEEL_ZOOM_STEP,
+  WheelZoomAccumulator,
+} from '../../shared/zoomWheel';
 import { DocumentLoadErrorCard } from './DocumentLoadErrorCard';
 
 const STATUS_LABEL: Record<PaperStatus, string> = {
@@ -274,6 +280,15 @@ export function PdfReader({
   const isRestoringRef = useRef(false);
   const currentPageRef = useRef(1);
   const effectiveZoomRef = useRef(1.0);
+  const fitWidthRef = useRef(fitWidth);
+  fitWidthRef.current = fitWidth;
+  const wheelZoomAccRef = useRef<WheelZoomAccumulator | null>(null);
+  const pendingZoomAnchorRef = useRef<{
+    relX: number;
+    relY: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
   const pendingProgressRef = useRef<{
     paperId: string;
     page: number;
@@ -425,6 +440,7 @@ export function PdfReader({
     if (!paper) {
       isRestoringRef.current = false;
       pendingInitialRestoreRef.current = null;
+      pendingZoomAnchorRef.current = null;
       pendingProgressRef.current = null;
       setPdfDoc(null);
       setPageSizes([]);
@@ -439,10 +455,13 @@ export function PdfReader({
     const sha = paper.sha256;
     const paperId = paper.id;
     const initialPage = Math.max(1, paper.lastPage || 1);
-    const initialZoom = paper.lastZoom || 1.0;
+    const initialZoom = clampPdfZoom(paper.lastZoom || 1.0);
     const initialScrollRatio = Math.min(1, Math.max(0, paper.lastScrollRatio || 0));
 
     isRestoringRef.current = true;
+    fitWidthRef.current = false;
+    effectiveZoomRef.current = initialZoom;
+    pendingZoomAnchorRef.current = null;
     setLoading(true);
     setLoadError(null);
     setFileStatus(null);
@@ -566,7 +585,6 @@ export function PdfReader({
   useEffect(() => {
     if (!pdfDoc || pageSizes.length === 0 || pendingInitialRestoreRef.current === null) return;
     const restore = pendingInitialRestoreRef.current;
-    pendingInitialRestoreRef.current = null;
 
     let cancelled = false;
     let raf1 = 0;
@@ -576,6 +594,7 @@ export function PdfReader({
     raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         if (cancelled) return;
+        pendingInitialRestoreRef.current = null;
         const targetPage = Math.min(pageSizes.length, Math.max(1, restore.page));
         const el = scrollContainerRef.current;
         if (restore.scrollRatio > 0 && el) {
@@ -786,13 +805,113 @@ export function PdfReader({
     void onChangePaperStatus(paper.id, 'read');
   }, [paper?.id, paper?.status, pdfDoc, currentPage, onChangePaperStatus]);
 
-  const adjustZoom = (delta: number) => {
+  const adjustZoom = useCallback((delta: number) => {
+    const wasFitWidth = fitWidthRef.current;
+    const baseEffective = effectiveZoomRef.current;
+    isRestoringRef.current = false;
+    fitWidthRef.current = false;
     setFitWidth(false);
     setZoom((prev) => {
-      const base = fitWidth ? effectiveZoom : prev;
-      return Math.min(3.0, Math.max(0.25, Number((base + delta).toFixed(2))));
+      const base = wasFitWidth ? baseEffective : prev;
+      const next = clampPdfZoom(base + delta);
+      effectiveZoomRef.current = next;
+      return next;
     });
-  };
+  }, []);
+
+  // Cursor-anchored scroll restore after Ctrl+Wheel zoom changes layout dimensions
+  useLayoutEffect(() => {
+    const anchor = pendingZoomAnchorRef.current;
+    const el = scrollContainerRef.current;
+    if (!anchor || !el) return;
+    pendingZoomAnchorRef.current = null;
+    if (el.scrollHeight > 0) {
+      el.scrollTop = Math.max(0, anchor.relY * el.scrollHeight - anchor.offsetY);
+    }
+    if (el.scrollWidth > 0) {
+      el.scrollLeft = Math.max(0, anchor.relX * el.scrollWidth - anchor.offsetX);
+    }
+  }, [effectiveZoom]);
+
+  // Native non-passive Ctrl/Cmd + Wheel zoom (blocks Chromium page zoom & default scroll)
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || !paper || !pdfDoc) return;
+    if (!wheelZoomAccRef.current) {
+      wheelZoomAccRef.current = new WheelZoomAccumulator();
+    }
+    const acc = wheelZoomAccRef.current;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const steps = acc.consume(e.deltaY, e.deltaMode);
+      if (steps === 0) return;
+
+      const wasFitWidth = fitWidthRef.current;
+      const currentEffective = effectiveZoomRef.current;
+      const next = clampPdfZoom(currentEffective + steps * PDF_WHEEL_ZOOM_STEP);
+
+      if (!wasFitWidth && next === currentEffective) {
+        pendingZoomAnchorRef.current = null;
+        return;
+      }
+
+      const rect = el.getBoundingClientRect();
+      const offsetX = e.clientX - rect.left;
+      const offsetY = e.clientY - rect.top;
+      if (next !== currentEffective && el.scrollHeight > 0 && el.scrollWidth > 0) {
+        pendingZoomAnchorRef.current = {
+          relX: (el.scrollLeft + offsetX) / el.scrollWidth,
+          relY: (el.scrollTop + offsetY) / el.scrollHeight,
+          offsetX,
+          offsetY,
+        };
+      } else {
+        pendingZoomAnchorRef.current = null;
+      }
+
+      isRestoringRef.current = false;
+      if (wasFitWidth) {
+        fitWidthRef.current = false;
+        setFitWidth(false);
+      }
+      effectiveZoomRef.current = next;
+      setZoom(next);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      pendingZoomAnchorRef.current = null;
+      acc.reset();
+    };
+  }, [paper?.id, pdfDoc]);
+
+  // Ctrl/Cmd + (+/-/0) keyboard zoom shortcuts
+  useEffect(() => {
+    if (!paper || !pdfDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (isEditableShortcutTarget(e.target)) return;
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        adjustZoom(0.15);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        adjustZoom(-0.15);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        isRestoringRef.current = false;
+        fitWidthRef.current = false;
+        setFitWidth(false);
+        effectiveZoomRef.current = 1.0;
+        setZoom(1.0);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [paper?.id, pdfDoc, adjustZoom]);
 
   const handlePageInputSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1070,7 +1189,7 @@ export function PdfReader({
                 type="button"
                 onClick={() => adjustZoom(-0.15)}
                 className="p-1 rounded text-slate-600 hover:bg-white transition"
-                title="缩小"
+                title="缩小 (Ctrl+滚轮 / Ctrl+-)"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
@@ -1078,11 +1197,16 @@ export function PdfReader({
                 value={fitWidth ? 'fit' : String(Math.round(effectiveZoom * 100))}
                 onChange={(e) => {
                   const v = e.target.value;
+                  isRestoringRef.current = false;
                   if (v === 'fit') {
+                    fitWidthRef.current = true;
                     setFitWidth(true);
                   } else {
+                    fitWidthRef.current = false;
                     setFitWidth(false);
-                    setZoom(Number(v) / 100);
+                    const next = clampPdfZoom(Number(v) / 100);
+                    effectiveZoomRef.current = next;
+                    setZoom(next);
                   }
                 }}
                 className="bg-transparent text-xs font-medium text-slate-700 px-1 py-0.5 focus:outline-none cursor-pointer tabular-nums"
@@ -1103,13 +1227,18 @@ export function PdfReader({
                 type="button"
                 onClick={() => adjustZoom(0.15)}
                 className="p-1 rounded text-slate-600 hover:bg-white transition"
-                title="放大"
+                title="放大 (Ctrl+滚轮 / Ctrl++)"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
-                onClick={() => setFitWidth((prev) => !prev)}
+                onClick={() => {
+                  isRestoringRef.current = false;
+                  const next = !fitWidthRef.current;
+                  fitWidthRef.current = next;
+                  setFitWidth(next);
+                }}
                 title="适应宽度"
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium transition ${
                   fitWidth ? 'bg-violet-600 text-white' : 'text-slate-600 hover:bg-white'

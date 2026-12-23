@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import 'katex/dist/katex.min.css';
 import {
@@ -21,6 +21,12 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { Paper, PaperFileStatus, PaperStatus, TranslateTextResult } from '../../shared/types';
+import {
+  clampMarkdownScale,
+  isEditableShortcutTarget,
+  MD_WHEEL_SCALE_STEP,
+  WheelZoomAccumulator,
+} from '../../shared/zoomWheel';
 import { normalizeRichMarkdown } from '../../shared/markdownNormalize';
 import { MARKDOWN_REHYPE_PLUGINS, MARKDOWN_REMARK_PLUGINS } from '../lib/markdownPipeline';
 import { DocumentLoadErrorCard } from './DocumentLoadErrorCard';
@@ -179,6 +185,10 @@ export function MarkdownReader({
   const [fileStatus, setFileStatus] = useState<PaperFileStatus | null>(null);
   const [relinking, setRelinking] = useState(false);
   const [fontScale, setFontScale] = useState(100);
+  const fontScaleRef = useRef(100);
+  fontScaleRef.current = fontScale;
+  const wheelZoomAccRef = useRef<WheelZoomAccumulator | null>(null);
+  const pendingZoomRatioRef = useRef<number | null>(null);
 
   // In-document Ctrl+F search state
   const [findOpen, setFindOpen] = useState(false);
@@ -240,10 +250,12 @@ export function MarkdownReader({
     translateReqIdRef.current += 1;
     autoMarkedReadPaperIdRef.current = null;
 
-    const initialZoom = Math.min(1.6, Math.max(0.75, paper.lastZoom || 1.0));
-    const initialScale = Math.round(initialZoom * 100);
+    const initialScale = clampMarkdownScale((paper.lastZoom || 1.0) * 100);
+    const initialZoom = Number((initialScale / 100).toFixed(2));
     const initialRatio = Math.min(1, Math.max(0, paper.lastScrollRatio || 0));
 
+    fontScaleRef.current = initialScale;
+    pendingZoomRatioRef.current = null;
     setFontScale(initialScale);
     pendingInitialRatioRef.current = initialRatio;
     pendingProgressRef.current = {
@@ -300,7 +312,6 @@ export function MarkdownReader({
   useEffect(() => {
     if (loading || loadError || pendingInitialRatioRef.current === null) return;
     const targetRatio = pendingInitialRatioRef.current;
-    pendingInitialRatioRef.current = null;
 
     let cancelled = false;
     let raf1 = 0;
@@ -310,6 +321,7 @@ export function MarkdownReader({
     raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
         if (cancelled) return;
+        pendingInitialRatioRef.current = null;
         const el = scrollContainerRef.current;
         if (el) {
           const maxScroll = el.scrollHeight - el.clientHeight;
@@ -392,9 +404,11 @@ export function MarkdownReader({
 
   const applyFontScale = useCallback(
     (nextScale: number) => {
-      const clamped = Math.min(160, Math.max(75, nextScale));
+      const clamped = clampMarkdownScale(nextScale);
+      fontScaleRef.current = clamped;
       setFontScale(clamped);
-      if (loading || loadError || isRestoringRef.current) return;
+      if (loading || loadError) return;
+      isRestoringRef.current = false;
       const el = scrollContainerRef.current;
       const maxScroll = el ? el.scrollHeight - el.clientHeight : 0;
       const ratio = el && maxScroll > 1 ? Math.min(1, Math.max(0, el.scrollTop / maxScroll)) : 0;
@@ -402,6 +416,71 @@ export function MarkdownReader({
     },
     [loading, loadError, paper.id, scheduleProgressSave],
   );
+
+  // Keep relative reading position when Ctrl+Wheel changes font scale
+  useLayoutEffect(() => {
+    const ratio = pendingZoomRatioRef.current;
+    const el = scrollContainerRef.current;
+    if (ratio === null || !el) return;
+    pendingZoomRatioRef.current = null;
+    const maxScroll = el.scrollHeight - el.clientHeight;
+    if (maxScroll > 1) {
+      el.scrollTop = Math.max(0, ratio * maxScroll);
+    }
+  }, [fontScale]);
+
+  // Native non-passive Ctrl/Cmd + Wheel zoom for Markdown font scaling
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || loading || loadError) return;
+    if (!wheelZoomAccRef.current) {
+      wheelZoomAccRef.current = new WheelZoomAccumulator();
+    }
+    const acc = wheelZoomAccRef.current;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const steps = acc.consume(e.deltaY, e.deltaMode);
+      if (steps === 0) return;
+      const next = clampMarkdownScale(fontScaleRef.current + steps * MD_WHEEL_SCALE_STEP);
+      if (next === fontScaleRef.current) {
+        pendingZoomRatioRef.current = null;
+        return;
+      }
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      pendingZoomRatioRef.current = maxScroll > 1 ? el.scrollTop / maxScroll : 0;
+      applyFontScale(next);
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      pendingZoomRatioRef.current = null;
+      acc.reset();
+    };
+  }, [loading, loadError, paper.id, applyFontScale]);
+
+  // Ctrl/Cmd + (+/-/0) keyboard zoom shortcuts for Markdown font scaling
+  useEffect(() => {
+    if (loading || loadError) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (isEditableShortcutTarget(e.target)) return;
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        applyFontScale(fontScaleRef.current + MD_WHEEL_SCALE_STEP);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        applyFontScale(fontScaleRef.current - MD_WHEEL_SCALE_STEP);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        applyFontScale(100);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [loading, loadError, applyFontScale]);
 
   const renderedArticle = useMemo(
     () => (
@@ -614,7 +693,7 @@ export function MarkdownReader({
             <button
               type="button"
               onClick={() => applyFontScale(fontScale - 10)}
-              title="缩小字号"
+              title="缩小字号 (Ctrl+滚轮 / Ctrl+-)"
               className="p-1 rounded text-slate-600 hover:bg-white transition"
             >
               <ZoomOut className="w-3.5 h-3.5" />
@@ -622,7 +701,7 @@ export function MarkdownReader({
             <button
               type="button"
               onClick={() => applyFontScale(100)}
-              title="重置字号为 100%"
+              title="重置字号为 100% (Ctrl+0)"
               className="px-1.5 py-0.5 rounded text-xs tabular-nums text-slate-700 hover:bg-white transition min-w-[44px]"
             >
               {fontScale}%
@@ -630,7 +709,7 @@ export function MarkdownReader({
             <button
               type="button"
               onClick={() => applyFontScale(fontScale + 10)}
-              title="放大字号"
+              title="放大字号 (Ctrl+滚轮 / Ctrl++)"
               className="p-1 rounded text-slate-600 hover:bg-white transition"
             >
               <ZoomIn className="w-3.5 h-3.5" />

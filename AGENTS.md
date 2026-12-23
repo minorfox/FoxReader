@@ -18,5 +18,6 @@
   - `npm run test:open-file`
   - `npm run test:llm`
   - `npm run test:markdown`
+  - `npm run test:zoom`
   - `npm run build`
 - When running local Electron smoke or E2E verification, always pass an isolated temporary `--user-data-dir` and `APPDATA` directory so real user libraries (`FoxReaderData`) are never modified, and verify zero renderer console errors or unhandled rejections.

@@ -209,7 +209,7 @@
 
 /* Full-page Markdown document reader typography */
 .fox-markdown-doc {
-  font-size: 0.96rem;
+  font-size: 0.96em;
   line-height: 1.78;
   color: #1e293b;
   word-break: break-word;
